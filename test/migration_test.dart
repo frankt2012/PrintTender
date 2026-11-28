@@ -232,6 +232,17 @@ void main() {
     expect(reloaded.buildPlate, 'Smooth PEI');
   });
 
+  test('the upgrade gives every existing printer one nozzle', () async {
+    await openUpgraded(withPrinter: true);
+
+    final printer = (await PrinterRepository().all()).single;
+    final nozzles = await NozzleRepository().forPrinter(printer.id!);
+
+    expect(nozzles, hasLength(1));
+    expect(nozzles.single.position, 1);
+    expect(nozzles.single.totalPrintHours, printer.totalPrintHours);
+  });
+
   test('an install where the seeds were deleted still gets the library',
       () async {
     await openUpgraded(legacySeedNames: const <String>[]);

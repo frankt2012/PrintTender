@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:printer_maintenance/data/database.dart';
+import 'package:printer_maintenance/data/models.dart';
+import 'package:printer_maintenance/data/repositories.dart';
 import 'package:printer_maintenance/main.dart';
 import 'package:printer_maintenance/services/device_settings.dart';
 import 'package:printer_maintenance/ui/screens/add_log_entry_screen.dart';
@@ -365,7 +367,7 @@ void main() {
     await settle(tester);
 
     // ...the size is typed...
-    final nozzleSize = find.widgetWithText(TextFormField, 'Nozzle size');
+    final nozzleSize = find.widgetWithText(TextFormField, 'Size');
     await tester.scrollUntilVisible(nozzleSize, 240, scrollable: scrollable);
     await settle(tester);
     await tester.enterText(nozzleSize, '0.4 mm');
@@ -692,5 +694,397 @@ void main() {
 
     await pumpUntil(tester, find.textContaining('260 h'));
     expect(find.textContaining('120 h'), findsNothing);
+  });
+
+  testWidgets('logging a nozzle task moves the nozzle, not the machine',
+      (tester) async {
+    configurePhone(tester);
+
+    // A two-toolhead machine whose second nozzle has done far less printing
+    // than the chassis.
+    final printers = PrinterRepository();
+    final printerId = await printers.insert(Printer(
+      name: 'Snapmaker U1',
+      totalPrintHours: 300,
+      createdAt: DateTime(2026, 1, 1),
+    ));
+    final printer = (await printers.byId(printerId))!;
+
+    final nozzles = NozzleRepository();
+    await nozzles.insert(
+      Nozzle(printerId: printerId, position: 1, totalPrintHours: 300),
+    );
+    final nozzleId = await nozzles.insert(Nozzle(
+      printerId: printerId,
+      position: 2,
+      label: 'Hardened 0.6',
+      nozzleSize: '0.6 mm',
+      totalPrintHours: 40,
+    ));
+
+    final definitions = await TaskRepository().definitions();
+    final nozzleTask =
+        definitions.firstWhere((d) => d.name == 'Nozzle');
+    final tasks = TaskRepository();
+    await tasks.assign(
+      printerId: printerId,
+      taskId: nozzleTask.id!,
+      intervalHours: 200,
+      nozzleId: nozzleId,
+    );
+    final schedule = (await tasks.schedulesFor(printerId)).single;
+
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<bool>(
+                  builder: (_) => AddLogEntryScreen(
+                    initialPrinter: printer,
+                    initialSchedule: schedule,
+                  ),
+                ),
+              ),
+              child: const Text('Open log'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('Open log'));
+    await pumpUntil(tester, find.byType(AddLogEntryScreen));
+    await settle(tester);
+
+    // The task's own nozzle supplies the reading, not the chassis.
+    expect(
+      find.widgetWithText(TextFormField, 'Nozzle hours at service'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Hardened 0.6 currently reads 40 h'),
+      findsOneWidget,
+    );
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Nozzle hours at service'),
+      '55',
+    );
+    await settle(tester);
+
+    await tester.tap(buttonIn(AddLogEntryScreen, FilledButton));
+    await pumpUntilGone(tester, find.byType(AddLogEntryScreen));
+
+    final updated = await nozzles.forPrinter(printerId);
+    expect(updated[1].totalPrintHours, 55);
+    expect((await printers.byId(printerId))!.totalPrintHours, 300);
+  });
+
+  testWidgets('a second nozzle survives the printer form', (tester) async {
+    configurePhone(tester);
+    await tester.pumpWidget(const PrinterMaintenanceApp());
+    await pumpUntil(tester, find.text('No printers yet'));
+    await addPrinter(tester, 'Two heads');
+
+    await tapWhenReady(tester, find.text('Two heads'));
+    await pumpUntil(tester, find.text('Nothing scheduled'));
+    await settle(tester);
+
+    // The printer's own menu, not the schedule card's.
+    await tapWhenReady(tester, find.byType(PopupMenuButton<String>).first);
+    await settle(tester);
+    await tapWhenReady(tester, find.text('Edit printer').last);
+    await pumpUntil(tester, find.byType(EditPrinterScreen));
+    await settle(tester);
+
+    final scrollable = find
+        .descendant(
+          of: find.byType(EditPrinterScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+
+    final addNozzle = find.widgetWithText(TextButton, 'Add nozzle');
+    await tester.scrollUntilVisible(addNozzle, 240, scrollable: scrollable);
+    await settle(tester);
+    await tester.tap(addNozzle);
+    await settle(tester);
+
+    final labels = find.descendant(
+      of: find.byType(EditPrinterScreen),
+      matching: find.widgetWithText(TextFormField, 'Label (optional)'),
+    );
+    expect(labels, findsNWidgets(2));
+    await tester.enterText(labels.last, 'Hardened 0.6');
+    await settle(tester);
+
+    final save = buttonIn(EditPrinterScreen, FilledButton);
+    await tester.scrollUntilVisible(save, 240, scrollable: scrollable);
+    await settle(tester);
+    await tester.tap(save);
+    await pumpUntilGone(tester, find.byType(EditPrinterScreen));
+    await settle(tester);
+
+    final printer = (await PrinterRepository().all()).single;
+    final nozzles = await NozzleRepository().forPrinter(printer.id!);
+    expect(nozzles, hasLength(2));
+    expect(nozzles.last.label, 'Hardened 0.6');
+    expect(find.textContaining('Nozzles'), findsOneWidget);
+  });
+
+  testWidgets('a task can be tied to a nozzle', (tester) async {
+    configurePhone(tester);
+
+    final printers = PrinterRepository();
+    final printerId = await printers.insert(
+      Printer(name: 'Trident', createdAt: DateTime(2026, 1, 1)),
+    );
+    final nozzles = NozzleRepository();
+    await nozzles.insert(
+      Nozzle(printerId: printerId, position: 1, totalPrintHours: 0),
+    );
+    await nozzles.insert(Nozzle(
+      printerId: printerId,
+      position: 2,
+      label: 'Hardened 0.6',
+      totalPrintHours: 0,
+    ));
+
+    await tester.pumpWidget(const PrinterMaintenanceApp());
+    await pumpUntil(tester, find.text('Trident'));
+    await tapWhenReady(tester, find.text('Trident'));
+    await pumpUntil(tester, find.text('Nothing scheduled'));
+    await settle(tester);
+
+    await tapWhenReady(tester, find.text('Assign a maintenance task'));
+    await pumpUntil(tester, find.byType(BottomSheet));
+    await settle(tester);
+    await tester.tap(find.text('Belts').last);
+    await pumpUntil(tester, find.byType(AlertDialog));
+    await settle(tester);
+
+    // More than one nozzle means the dialog asks which one wears the job.
+    expect(find.text('Applies to'), findsOneWidget);
+    await tester.tap(find.text('Whole printer'));
+    await settle(tester);
+    await tester.tap(find.text('Hardened 0.6').last);
+    await settle(tester);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(FilledButton),
+      ),
+    );
+    await pumpUntilGone(tester, find.byType(AlertDialog));
+    await pumpUntil(tester, find.text('Never done'));
+    await settle(tester);
+
+    // The card names the toolhead under the task.
+    expect(find.text('Hardened 0.6'), findsOneWidget);
+
+    final schedule = (await TaskRepository().schedulesFor(printerId)).single;
+    final stored = await nozzles.forPrinter(printerId);
+    expect(schedule.nozzleId, stored.last.id);
+  });
+
+  testWidgets('snoozing hides a task and clearing brings it back',
+      (tester) async {
+    configurePhone(tester);
+
+    // 200 h on the clock, so a 100 h belt interval is well overdue while a
+    // 1000 h fan interval is barely touched: the two tasks have a real order.
+    final printers = PrinterRepository();
+    final printerId = await printers.insert(
+      Printer(
+        name: 'Voron',
+        totalPrintHours: 200,
+        createdAt: DateTime(2026, 1, 1),
+      ),
+    );
+    final tasks = TaskRepository();
+    final definitions = await tasks.definitions();
+    final belts = await tasks.assign(
+      printerId: printerId,
+      taskId: definitions.firstWhere((d) => d.name == 'Belts').id!,
+      intervalHours: 100,
+    );
+    final fans = await tasks.assign(
+      printerId: printerId,
+      taskId: definitions.firstWhere((d) => d.name == 'Fans').id!,
+      intervalHours: 1000,
+    );
+    for (final id in <int>[belts, fans]) {
+      await tasks.markDone(
+        printerTaskId: id,
+        performedAt: DateTime(2026, 1, 1),
+        hoursAtService: 0,
+      );
+    }
+
+    await tester.pumpWidget(const PrinterMaintenanceApp());
+    await pumpUntil(tester, find.text('NEEDS ATTENTION'));
+    await tapWhenReady(tester, find.text('Voron'));
+    await pumpUntil(tester, find.text('Belts'));
+    await settle(tester);
+    expect(
+      tester.getTopLeft(find.text('Belts')).dy <
+          tester.getTopLeft(find.text('Fans')).dy,
+      isTrue,
+      reason: 'the overdue task should rank first to begin with',
+    );
+
+    // The menu inside Belts' own card; with two tasks there are two of them,
+    // and the printer's menu lives in the app bar.
+    final cardMenu = find.descendant(
+      of: find.ancestor(
+        of: find.text('Belts'),
+        matching: find.byType(Card),
+      ),
+      matching: find.byType(PopupMenuButton<String>),
+    );
+    await tester.tap(cardMenu);
+    await settle(tester);
+    await tapWhenReady(tester, find.text('Snooze 1 day'));
+    await pumpUntil(tester, find.textContaining('Snoozed until'));
+    await settle(tester);
+
+    // Snoozed, but still where its wear puts it: above the fresher task.
+    expect(
+      tester.getTopLeft(find.text('Belts')).dy <
+          tester.getTopLeft(find.text('Fans')).dy,
+      isTrue,
+      reason: 'a snoozed task should keep its rank instead of sinking',
+    );
+
+    // The dashboard no longer reports it...
+    await tester.pageBack();
+    await pumpUntilGone(tester, find.byType(PrinterDetailScreen));
+    await pumpUntil(tester, find.text('All good'));
+
+    // ...and clearing the snooze brings it straight back.
+    await tapWhenReady(tester, find.text('Voron'));
+    await pumpUntil(tester, find.textContaining('Snoozed until'));
+    await settle(tester);
+    await tester.tap(cardMenu);
+    await settle(tester);
+    await tapWhenReady(tester, find.text('Clear snooze'));
+    await pumpUntilGone(tester, find.textContaining('Snoozed until'));
+    await settle(tester);
+
+    // Back on the board, in its old place.
+    expect(find.text('Snoozed'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Belts')).dy <
+          tester.getTopLeft(find.text('Fans')).dy,
+      isTrue,
+    );
+  });
+
+  testWidgets('a never-done task ranks with the overdue ones', (tester) async {
+    configurePhone(tester);
+
+    final printers = PrinterRepository();
+    final printerId = await printers.insert(
+      Printer(
+        name: 'Voron',
+        totalPrintHours: 200,
+        createdAt: DateTime(2026, 1, 1),
+      ),
+    );
+    final tasks = TaskRepository();
+    final definitions = await tasks.definitions();
+    await tasks.assign(
+      printerId: printerId,
+      taskId: definitions.firstWhere((d) => d.name == 'Belts').id!,
+      intervalHours: 100,
+    );
+    final fans = await tasks.assign(
+      printerId: printerId,
+      taskId: definitions.firstWhere((d) => d.name == 'Fans').id!,
+      intervalHours: 1000,
+    );
+    await tasks.markDone(
+      printerTaskId: fans,
+      performedAt: DateTime(2026, 1, 1),
+      hoursAtService: 0,
+    );
+
+    await tester.pumpWidget(const PrinterMaintenanceApp());
+    await pumpUntil(tester, find.text('NEEDS ATTENTION'));
+    await tapWhenReady(tester, find.text('Voron'));
+    await pumpUntil(tester, find.text('Never done'));
+    await settle(tester);
+
+    expect(
+      tester.getTopLeft(find.text('Belts')).dy <
+          tester.getTopLeft(find.text('Fans')).dy,
+      isTrue,
+      reason: 'a task that has never been done is fully overdue, not least urgent',
+    );
+  });
+
+  testWidgets('a one-off job can be logged against a nozzle', (tester) async {
+    configurePhone(tester);
+
+    final printers = PrinterRepository();
+    final printerId = await printers.insert(Printer(
+      name: 'Snapmaker U1',
+      totalPrintHours: 300,
+      createdAt: DateTime(2026, 1, 1),
+    ));
+    final nozzles = NozzleRepository();
+    await nozzles.insert(
+      Nozzle(printerId: printerId, position: 1, totalPrintHours: 300),
+    );
+    final nozzleId = await nozzles.insert(Nozzle(
+      printerId: printerId,
+      position: 2,
+      label: 'Hardened 0.6',
+      totalPrintHours: 40,
+    ));
+
+    await tester.pumpWidget(const PrinterMaintenanceApp());
+    await pumpUntil(tester, find.text('Snapmaker U1'));
+    await tapWhenReady(tester, find.text('Snapmaker U1'));
+    await pumpUntil(tester, find.text('Nothing scheduled'));
+    await settle(tester);
+
+    await tapWhenReady(
+      tester,
+      find.widgetWithText(FloatingActionButton, 'Log maintenance'),
+    );
+    await pumpUntil(tester, find.byType(AddLogEntryScreen));
+    await settle(tester);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'What did you do?'),
+      'Changed PTFE',
+    );
+    await settle(tester);
+
+    // A one-off job can name its toolhead.
+    await tester.tap(find.text('Whole printer'));
+    await settle(tester);
+    await tester.tap(find.text('Hardened 0.6').last);
+    await settle(tester);
+
+    final hoursField =
+        find.widgetWithText(TextFormField, 'Nozzle hours at service');
+    expect(hoursField, findsOneWidget);
+    await tester.enterText(hoursField, '55');
+    await settle(tester);
+
+    await tester.tap(buttonIn(AddLogEntryScreen, FilledButton));
+    await pumpUntilGone(tester, find.byType(AddLogEntryScreen));
+
+    final updated = await nozzles.forPrinter(printerId);
+    expect(updated[1].totalPrintHours, 55);
+    expect((await printers.byId(printerId))!.totalPrintHours, 300);
+
+    final entries = await LogRepository().forPrinter(printerId);
+    expect(entries.single.nozzleId, nozzleId);
+    expect(entries.single.nozzleLabel, 'Hardened 0.6');
   });
 }

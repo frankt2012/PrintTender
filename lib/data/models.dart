@@ -127,6 +127,89 @@ class Printer {
 }
 
 // ---------------------------------------------------------------------------
+// Nozzle — one toolhead's nozzle on a multi-nozzle printer
+// ---------------------------------------------------------------------------
+
+@immutable
+class Nozzle {
+  final int? id;
+  final int printerId;
+  final int position;
+  final String? label;
+  final String? nozzleType;
+  final String? nozzleSize;
+  final double totalPrintHours;
+  final String? notes;
+
+  const Nozzle({
+    this.id,
+    required this.printerId,
+    required this.position,
+    this.label,
+    this.nozzleType,
+    this.nozzleSize,
+    this.totalPrintHours = 0,
+    this.notes,
+  });
+
+  /// "Nozzle 2", or the label when one is set.
+  String get displayName {
+    final trimmed = label?.trim() ?? '';
+    return trimmed.isEmpty ? 'Nozzle $position' : trimmed;
+  }
+
+  /// "0.4 mm hardened steel", from whichever parts are set.
+  String get specLabel => [nozzleSize, nozzleType]
+      .where((v) => (v ?? '').trim().isNotEmpty)
+      .map((v) => v!.trim())
+      .join(' ');
+
+  Nozzle copyWith({
+    int? id,
+    int? printerId,
+    int? position,
+    String? label,
+    String? nozzleType,
+    String? nozzleSize,
+    double? totalPrintHours,
+    String? notes,
+  }) {
+    return Nozzle(
+      id: id ?? this.id,
+      printerId: printerId ?? this.printerId,
+      position: position ?? this.position,
+      label: label ?? this.label,
+      nozzleType: nozzleType ?? this.nozzleType,
+      nozzleSize: nozzleSize ?? this.nozzleSize,
+      totalPrintHours: totalPrintHours ?? this.totalPrintHours,
+      notes: notes ?? this.notes,
+    );
+  }
+
+  Map<String, Object?> toMap() => <String, Object?>{
+        if (id != null) 'id': id,
+        'printer_id': printerId,
+        'position': position,
+        'label': _trimOrNull(label),
+        'nozzle_type': _trimOrNull(nozzleType),
+        'nozzle_size': _trimOrNull(nozzleSize),
+        'total_print_hours': totalPrintHours,
+        'notes': _trimOrNull(notes),
+      };
+
+  factory Nozzle.fromMap(Map<String, Object?> map) => Nozzle(
+        id: (map['id'] as num?)?.toInt(),
+        printerId: (map['printer_id'] as num?)?.toInt() ?? 0,
+        position: (map['position'] as num?)?.toInt() ?? 1,
+        label: map['label'] as String?,
+        nozzleType: map['nozzle_type'] as String?,
+        nozzleSize: map['nozzle_size'] as String?,
+        totalPrintHours: (map['total_print_hours'] as num?)?.toDouble() ?? 0,
+        notes: map['notes'] as String?,
+      );
+}
+
+// ---------------------------------------------------------------------------
 // MaintenanceTask — a reusable definition ("Replace nozzle")
 // ---------------------------------------------------------------------------
 
@@ -222,6 +305,15 @@ class PrinterTask {
   final String taskName;
   final String? taskDescription;
 
+  /// Which nozzle this schedule belongs to; null means the whole printer.
+  final int? nozzleId;
+
+  /// "Nozzle 2" (or the nozzle's label), joined in for display.
+  final String? nozzleLabel;
+
+  /// While this is in the future the task is hidden from reminders.
+  final DateTime? snoozedUntil;
+
   const PrinterTask({
     this.id,
     required this.printerId,
@@ -234,6 +326,9 @@ class PrinterTask {
     this.enabled = true,
     required this.taskName,
     this.taskDescription,
+    this.nozzleId,
+    this.nozzleLabel,
+    this.snoozedUntil,
   });
 
   PrinterTask copyWith({
@@ -253,6 +348,10 @@ class PrinterTask {
     bool? enabled,
     String? taskName,
     String? taskDescription,
+    int? nozzleId,
+    bool clearNozzleId = false,
+    DateTime? snoozedUntil,
+    bool clearSnoozedUntil = false,
   }) {
     return PrinterTask(
       id: id ?? this.id,
@@ -270,6 +369,10 @@ class PrinterTask {
       enabled: enabled ?? this.enabled,
       taskName: taskName ?? this.taskName,
       taskDescription: taskDescription ?? this.taskDescription,
+      nozzleId: clearNozzleId ? null : (nozzleId ?? this.nozzleId),
+      nozzleLabel: nozzleLabel ?? this.nozzleLabel,
+      snoozedUntil:
+          clearSnoozedUntil ? null : (snoozedUntil ?? this.snoozedUntil),
     );
   }
 
@@ -285,6 +388,9 @@ class PrinterTask {
         enabled: ((map['enabled'] as num?)?.toInt() ?? 1) == 1,
         taskName: (map['task_name'] as String?) ?? 'Task',
         taskDescription: map['task_description'] as String?,
+        nozzleId: (map['nozzle_id'] as num?)?.toInt(),
+        nozzleLabel: map['nozzle_label'] as String?,
+        snoozedUntil: _parseDate(map['snoozed_until']),
       );
 }
 
@@ -297,6 +403,13 @@ class LogEntry {
   final int? id;
   final int printerId;
   final int? printerTaskId;
+
+  /// Which nozzle was serviced; null for a whole-printer job.
+  final int? nozzleId;
+
+  /// Joined in for display: "Nozzle 2".
+  final String? nozzleLabel;
+
   final String title;
   final DateTime performedAt;
   final double? hoursAtService;
@@ -309,6 +422,8 @@ class LogEntry {
     this.id,
     required this.printerId,
     this.printerTaskId,
+    this.nozzleId,
+    this.nozzleLabel,
     required this.title,
     required this.performedAt,
     this.hoursAtService,
@@ -322,6 +437,7 @@ class LogEntry {
         if (id != null) 'id': id,
         'printer_id': printerId,
         'printer_task_id': printerTaskId,
+        'nozzle_id': nozzleId,
         'title': title.trim(),
         'performed_at': performedAt.toIso8601String(),
         'hours_at_service': hoursAtService,
@@ -335,6 +451,8 @@ class LogEntry {
         id: (map['id'] as num?)?.toInt(),
         printerId: (map['printer_id'] as num?)?.toInt() ?? 0,
         printerTaskId: (map['printer_task_id'] as num?)?.toInt(),
+        nozzleId: (map['nozzle_id'] as num?)?.toInt(),
+        nozzleLabel: map['nozzle_label'] as String?,
         title: (map['title'] as String?) ?? 'Maintenance',
         performedAt: _parseDate(map['performed_at']) ?? DateTime.now(),
         hoursAtService: (map['hours_at_service'] as num?)?.toDouble(),

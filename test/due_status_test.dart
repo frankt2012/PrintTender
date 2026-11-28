@@ -37,6 +37,8 @@ void main() {
       );
       expect(info.level, DueLevel.overdue);
       expect(info.label, 'Never done');
+      // Fully consumed, so it ranks and draws like anything else that is due.
+      expect(info.progress, 1);
     });
 
     test('midway through the hour interval is ok', () {
@@ -185,6 +187,52 @@ void main() {
       );
       expect(DueStatus.describeInterval(months: 6), 'every 6 mo');
       expect(DueStatus.describeInterval(), 'No interval');
+    });
+  });
+
+  group('nozzles and snooze', () {
+    test('a nozzle task is measured against the nozzle odometer', () {
+      final info = DueStatus.evaluate(
+        printer: printer(hours: 900),
+        schedule: schedule(intervalHours: 100, lastDoneHours: 0),
+        nozzleHours: 40,
+      );
+
+      expect(info.level, DueLevel.ok);
+      expect(info.hoursSince, 40);
+    });
+
+    test('the same task is overdue once the nozzle reaches its interval', () {
+      final info = DueStatus.evaluate(
+        printer: printer(hours: 900),
+        schedule: schedule(intervalHours: 100, lastDoneHours: 0),
+        nozzleHours: 130,
+      );
+
+      expect(info.level, DueLevel.overdue);
+    });
+
+    test('a snoozed task is reported as snoozed, not due', () {
+      final info = DueStatus.evaluate(
+        printer: printer(hours: 5000),
+        schedule: schedule(intervalHours: 100, lastDoneHours: 0)
+            .copyWith(snoozedUntil: DateTime(2027, 1, 1)),
+        now: DateTime(2026, 11, 15),
+      );
+
+      expect(info.level, DueLevel.snoozed);
+      expect(info.label, contains('Snoozed until'));
+    });
+
+    test('a snooze that has passed stops suppressing the task', () {
+      final info = DueStatus.evaluate(
+        printer: printer(hours: 5000),
+        schedule: schedule(intervalHours: 100, lastDoneHours: 0)
+            .copyWith(snoozedUntil: DateTime(2026, 1, 1)),
+        now: DateTime(2026, 11, 15),
+      );
+
+      expect(info.level, DueLevel.overdue);
     });
   });
 }

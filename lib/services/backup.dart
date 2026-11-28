@@ -10,13 +10,14 @@ import '../data/database.dart';
 /// against the in-memory database; the platform bits live in `backup_io.dart`.
 class BackupService {
   static const String appTag = 'printer_maintenance';
-  static const int formatVersion = 1;
+  static const int formatVersion = 2;
 
   /// Tables in dependency order: parents first, so a restore never trips a
   /// foreign key.
   static const List<String> _tables = <String>[
     'tasks',
     'printers',
+    'nozzles',
     'printer_tasks',
     'log_entries',
   ];
@@ -65,6 +66,8 @@ class BackupService {
       );
     }
     for (final table in _tables) {
+      // Format 1 predates nozzles; those backups are upgraded on restore.
+      if (table == 'nozzles' && format < 2) continue;
       if (map[table] is! List) {
         throw FormatException('That backup is missing its "$table" section.');
       }
@@ -74,8 +77,12 @@ class BackupService {
 
   /// Replaces everything in the database with the contents of [snapshot].
   Future<void> restore(Map<String, Object?> snapshot) async {
+    final format = (snapshot['format'] as num?)?.toInt() ?? 1;
     final rows = <String, List<Map<String, Object?>>>{
-      for (final table in _tables) table: _rows(snapshot, table),
+      for (final table in _tables)
+        table: table == 'nozzles' && format < 2
+            ? <Map<String, Object?>>[]
+            : _rows(snapshot, table),
     };
 
     final db = await _store.database;
@@ -86,6 +93,20 @@ class BackupService {
       for (final table in _tables) {
         for (final row in rows[table]!) {
           await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+      }
+
+      // A format-1 backup only knew one nozzle per printer, recorded on the
+      // printer row. Give it the matching single-nozzle entry.
+      if (format < 2) {
+        for (final printer in rows['printers']!) {
+          await txn.insert('nozzles', <String, Object?>{
+            'printer_id': printer['id'],
+            'position': 1,
+            'nozzle_type': printer['nozzle_type'],
+            'nozzle_size': printer['nozzle_size'],
+            'total_print_hours': printer['total_print_hours'] ?? 0,
+          });
         }
       }
     });

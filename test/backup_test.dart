@@ -181,4 +181,65 @@ void main() {
       'printer-maintenance-2026-10-07.json',
     );
   });
+
+  test('nozzles survive a backup round trip', () async {
+    final printerId = await printers.insert(
+      Printer(name: 'Snapmaker U1', createdAt: DateTime(2026, 1, 1)),
+    );
+    final nozzles = NozzleRepository();
+    await nozzles.insert(
+      Nozzle(
+        printerId: printerId,
+        position: 1,
+        nozzleSize: '0.4 mm',
+        totalPrintHours: 12,
+      ),
+    );
+    await nozzles.insert(
+      Nozzle(
+        printerId: printerId,
+        position: 2,
+        label: 'Hardened 0.6',
+        nozzleSize: '0.6 mm',
+        totalPrintHours: 4,
+      ),
+    );
+
+    final roundTripped = backup.decode(
+      backup.encode(await backup.snapshot()),
+    );
+    await backup.restore(roundTripped);
+
+    final stored = await nozzles.forPrinter(printerId);
+    expect(stored, hasLength(2));
+    expect(
+      stored.map((nozzle) => nozzle.displayName),
+      containsAll(<String>['Nozzle 1', 'Hardened 0.6']),
+    );
+    expect(stored[1].totalPrintHours, 4);
+  });
+
+  test('a format-1 backup grows one nozzle per printer', () async {
+    final printerId = await printers.insert(
+      Printer(
+        name: 'Legacy',
+        nozzleType: 'Brass',
+        nozzleSize: '0.4 mm',
+        totalPrintHours: 30,
+        createdAt: DateTime(2026, 1, 1),
+      ),
+    );
+
+    final snapshot = await backup.snapshot();
+    snapshot['format'] = 1;
+    snapshot.remove('nozzles');
+
+    await backup.restore(backup.decode(backup.encode(snapshot)));
+
+    final stored = await NozzleRepository().forPrinter(printerId);
+    expect(stored, hasLength(1));
+    expect(stored.single.nozzleSize, '0.4 mm');
+    expect(stored.single.nozzleType, 'Brass');
+    expect(stored.single.totalPrintHours, 30);
+  });
 }

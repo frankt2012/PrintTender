@@ -63,6 +63,46 @@ class PrinterRepository {
 }
 
 // ---------------------------------------------------------------------------
+// Nozzles — one per toolhead on a multi-nozzle printer
+// ---------------------------------------------------------------------------
+
+class NozzleRepository {
+  final AppDatabase _store = AppDatabase.instance;
+
+  Future<List<Nozzle>> forPrinter(int printerId) async {
+    final db = await _store.database;
+    final rows = await db.query(
+      'nozzles',
+      where: 'printer_id = ?',
+      whereArgs: <Object?>[printerId],
+      orderBy: 'position ASC',
+    );
+    return rows.map(Nozzle.fromMap).toList();
+  }
+
+  Future<int> insert(Nozzle nozzle) async {
+    final db = await _store.database;
+    return db.insert('nozzles', nozzle.toMap());
+  }
+
+  Future<void> update(Nozzle nozzle) async {
+    assert(nozzle.id != null, 'Cannot update a nozzle without an id');
+    final db = await _store.database;
+    await db.update(
+      'nozzles',
+      nozzle.toMap(),
+      where: 'id = ?',
+      whereArgs: <Object?>[nozzle.id],
+    );
+  }
+
+  Future<void> delete(int id) async {
+    final db = await _store.database;
+    await db.delete('nozzles', where: 'id = ?', whereArgs: <Object?>[id]);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Task definitions + per-printer schedules
 // ---------------------------------------------------------------------------
 
@@ -115,9 +155,15 @@ class TaskRepository {
     final db = await _store.database;
     final rows = await db.rawQuery(
       '''
-      SELECT pt.*, t.name AS task_name, t.description AS task_description
+      SELECT pt.*, t.name AS task_name, t.description AS task_description,
+             CASE
+               WHEN pt.nozzle_id IS NULL THEN NULL
+               WHEN TRIM(COALESCE(n.label, '')) = '' THEN 'Nozzle ' || n.position
+               ELSE TRIM(n.label)
+             END AS nozzle_label
       FROM printer_tasks pt
       JOIN tasks t ON t.id = pt.task_id
+      LEFT JOIN nozzles n ON n.id = pt.nozzle_id
       WHERE pt.printer_id = ?
       ORDER BY t.name COLLATE NOCASE ASC
       ''',
@@ -144,16 +190,40 @@ class TaskRepository {
     double? intervalHours,
     int? intervalDays,
     int? intervalMonths,
+    int? nozzleId,
   }) async {
     final db = await _store.database;
     return db.insert('printer_tasks', <String, Object?>{
       'printer_id': printerId,
       'task_id': taskId,
+      'nozzle_id': nozzleId,
       'interval_hours': intervalHours,
       'interval_days': intervalDays,
       'interval_months': intervalMonths,
       'enabled': 1,
     });
+  }
+
+  /// Hides a schedule from the dashboard and reminders until [until]. The
+  /// schedule keeps its intervals; only its due state is suppressed.
+  Future<void> snooze(int id, DateTime until) async {
+    final db = await _store.database;
+    await db.update(
+      'printer_tasks',
+      <String, Object?>{'snoozed_until': until.toIso8601String()},
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+  }
+
+  Future<void> clearSnooze(int id) async {
+    final db = await _store.database;
+    await db.update(
+      'printer_tasks',
+      <String, Object?>{'snoozed_until': null},
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
   }
 
   /// Assigns every default task to a printer with the clock starting now, so a
@@ -236,21 +306,40 @@ class LogRepository {
 
   Future<List<LogEntry>> forPrinter(int printerId) async {
     final db = await _store.database;
-    final rows = await db.query(
-      'log_entries',
-      where: 'printer_id = ?',
-      whereArgs: <Object?>[printerId],
-      orderBy: 'performed_at DESC, id DESC',
+    final rows = await db.rawQuery(
+      '''
+      SELECT l.*,
+             CASE
+               WHEN l.nozzle_id IS NULL THEN NULL
+               WHEN TRIM(COALESCE(n.label, '')) = '' THEN 'Nozzle ' || n.position
+               ELSE TRIM(n.label)
+             END AS nozzle_label
+      FROM log_entries l
+      LEFT JOIN nozzles n ON n.id = l.nozzle_id
+      WHERE l.printer_id = ?
+      ORDER BY l.performed_at DESC, l.id DESC
+      ''',
+      <Object?>[printerId],
     );
     return rows.map(LogEntry.fromMap).toList();
   }
 
   Future<List<LogEntry>> recent({int limit = 20}) async {
     final db = await _store.database;
-    final rows = await db.query(
-      'log_entries',
-      orderBy: 'performed_at DESC, id DESC',
-      limit: limit,
+    final rows = await db.rawQuery(
+      '''
+      SELECT l.*,
+             CASE
+               WHEN l.nozzle_id IS NULL THEN NULL
+               WHEN TRIM(COALESCE(n.label, '')) = '' THEN 'Nozzle ' || n.position
+               ELSE TRIM(n.label)
+             END AS nozzle_label
+      FROM log_entries l
+      LEFT JOIN nozzles n ON n.id = l.nozzle_id
+      ORDER BY l.performed_at DESC, l.id DESC
+      LIMIT ?
+      ''',
+      <Object?>[limit],
     );
     return rows.map(LogEntry.fromMap).toList();
   }

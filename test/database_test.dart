@@ -351,4 +351,42 @@ void main() {
       expect(info.level, isNot(DueLevel.overdue), reason: schedule.taskName);
     }
   });
+
+  test('deleting a nozzle drops its schedules and keeps its logs', () async {
+    final printerId = await printers.insert(
+      Printer(name: 'Toolchanger', createdAt: DateTime(2026, 1, 1)),
+    );
+    final nozzles = NozzleRepository();
+    final nozzleId = await nozzles.insert(
+      Nozzle(printerId: printerId, position: 2, totalPrintHours: 12),
+    );
+
+    final definitions = await tasks.definitions();
+    final scheduleId = await tasks.assign(
+      printerId: printerId,
+      taskId: definitions.first.id!,
+      intervalHours: 50,
+      nozzleId: nozzleId,
+    );
+    await logs.insert(LogEntry(
+      printerId: printerId,
+      printerTaskId: scheduleId,
+      nozzleId: nozzleId,
+      title: 'Swapped nozzle',
+      performedAt: DateTime(2026, 1, 2),
+      createdAt: DateTime(2026, 1, 2),
+    ));
+
+    await nozzles.delete(nozzleId);
+
+    // The cascades do what the confirmation dialog promises: the job goes,
+    // the record of what was done stays.
+    final schedules = await tasks.schedulesFor(printerId);
+    expect(schedules.where((s) => s.id == scheduleId), isEmpty);
+
+    final entries = await logs.forPrinter(printerId);
+    expect(entries, hasLength(1));
+    expect(entries.single.nozzleId, isNull);
+    expect(entries.single.title, 'Swapped nozzle');
+  });
 }

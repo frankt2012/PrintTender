@@ -18,7 +18,7 @@ class AppDatabase {
 
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _schemaVersion = 2;
+  static const int _schemaVersion = 3;
 
   Database? _db;
 
@@ -111,6 +111,19 @@ class AppDatabase {
     ''');
 
     await db.execute('''
+      CREATE TABLE nozzles (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        printer_id        INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+        position          INTEGER NOT NULL,
+        label             TEXT,
+        nozzle_type       TEXT,
+        nozzle_size       TEXT,
+        total_print_hours REAL    NOT NULL DEFAULT 0,
+        notes             TEXT
+      )
+    ''');
+
+    await db.execute('''
       CREATE TABLE tasks (
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
         name            TEXT    NOT NULL,
@@ -129,27 +142,30 @@ class AppDatabase {
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
         printer_id      INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
         task_id         INTEGER NOT NULL REFERENCES tasks(id)    ON DELETE CASCADE,
+        nozzle_id       INTEGER          REFERENCES nozzles(id)  ON DELETE CASCADE,
         interval_hours  REAL,
         interval_days   INTEGER,
         interval_months INTEGER,
         last_done_at    TEXT,
         last_done_hours REAL,
-        enabled         INTEGER NOT NULL DEFAULT 1
+        enabled         INTEGER NOT NULL DEFAULT 1,
+        snoozed_until   TEXT
       )
     ''');
 
     await db.execute('''
       CREATE TABLE log_entries (
-        id              INTEGER PRIMARY KEY AUTOINCREMENT,
-        printer_id      INTEGER NOT NULL REFERENCES printers(id)     ON DELETE CASCADE,
-        printer_task_id INTEGER          REFERENCES printer_tasks(id) ON DELETE SET NULL,
-        title           TEXT    NOT NULL,
-        performed_at    TEXT    NOT NULL,
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        printer_id       INTEGER NOT NULL REFERENCES printers(id)     ON DELETE CASCADE,
+        printer_task_id  INTEGER          REFERENCES printer_tasks(id) ON DELETE SET NULL,
+        nozzle_id        INTEGER          REFERENCES nozzles(id)       ON DELETE SET NULL,
+        title            TEXT    NOT NULL,
+        performed_at     TEXT    NOT NULL,
         hours_at_service REAL,
-        parts_used      TEXT,
-        cost            REAL,
-        notes           TEXT,
-        created_at      TEXT    NOT NULL
+        parts_used       TEXT,
+        cost             REAL,
+        notes            TEXT,
+        created_at       TEXT    NOT NULL
       )
     ''');
 
@@ -158,6 +174,9 @@ class AppDatabase {
     );
     await db.execute(
       'CREATE INDEX idx_log_entries_printer ON log_entries(printer_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_nozzles_printer ON nozzles(printer_id)',
     );
 
     await _seedTaskDefinitions(db);
@@ -197,6 +216,7 @@ class AppDatabase {
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) await _upgradeToV2(db);
+    if (oldVersion < 3) await _upgradeToV3(db);
   }
 
   /// v2 adds months-based intervals, grouped library entries, and the printer's
@@ -234,5 +254,52 @@ class AppDatabase {
     }
 
     await _insertLibraryEntries(db, defaultTaskLibrary, onlyMissing: true);
+  }
+
+  /// v3 adds per-toolhead nozzles, nozzle-scoped schedules and logs, and the
+  /// per-task snooze. Every existing printer becomes a single-nozzle machine
+  /// carrying the nozzle it already recorded.
+  Future<void> _upgradeToV3(Database db) async {
+    await db.execute('''
+      CREATE TABLE nozzles (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        printer_id        INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+        position          INTEGER NOT NULL,
+        label             TEXT,
+        nozzle_type       TEXT,
+        nozzle_size       TEXT,
+        total_print_hours REAL    NOT NULL DEFAULT 0,
+        notes             TEXT
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX idx_nozzles_printer ON nozzles(printer_id)',
+    );
+    await db.execute(
+      'ALTER TABLE printer_tasks ADD COLUMN nozzle_id INTEGER REFERENCES nozzles(id) ON DELETE CASCADE',
+    );
+    await db.execute(
+      'ALTER TABLE log_entries ADD COLUMN nozzle_id INTEGER REFERENCES nozzles(id) ON DELETE SET NULL',
+    );
+    await db.execute('ALTER TABLE printer_tasks ADD COLUMN snoozed_until TEXT');
+
+    final printers = await db.query(
+      'printers',
+      columns: <String>[
+        'id',
+        'nozzle_type',
+        'nozzle_size',
+        'total_print_hours',
+      ],
+    );
+    for (final printer in printers) {
+      await db.insert('nozzles', <String, Object?>{
+        'printer_id': printer['id'],
+        'position': 1,
+        'nozzle_type': printer['nozzle_type'],
+        'nozzle_size': printer['nozzle_size'],
+        'total_print_hours': printer['total_print_hours'] ?? 0,
+      });
+    }
   }
 }

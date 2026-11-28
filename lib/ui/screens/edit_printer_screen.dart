@@ -27,11 +27,13 @@ class _EditPrinterScreenState extends State<EditPrinterScreen> {
   late final TextEditingController _model;
   late final TextEditingController _serial;
   late final TextEditingController _hours;
-  late final TextEditingController _nozzleSize;
   late final TextEditingController _notes;
 
+  /// Null until the existing nozzles have been read, so the form cannot save
+  /// (and delete) a printer's nozzles before they are loaded.
+  List<_NozzleDraft>? _nozzles;
+
   DateTime? _purchaseDate;
-  String? _nozzleType;
   String? _buildPlate;
 
   /// New printers only: assign the eight essentials with the clock starting now.
@@ -53,11 +55,74 @@ class _EditPrinterScreenState extends State<EditPrinterScreen> {
           ? ''
           : formatHours(printer!.totalPrintHours),
     );
-    _nozzleSize = TextEditingController(text: printer?.nozzleSize ?? '');
     _notes = TextEditingController(text: printer?.notes ?? '');
     _purchaseDate = printer?.purchaseDate;
-    _nozzleType = printer?.nozzleType;
     _buildPlate = printer?.buildPlate;
+    _loadNozzles();
+  }
+
+  Future<void> _loadNozzles() async {
+    final printer = widget.printer;
+    if (printer?.id == null) {
+      setState(() {
+        _nozzles = <_NozzleDraft>[_NozzleDraft(position: 1)];
+      });
+      return;
+    }
+
+    final loaded = await NozzleRepository().forPrinter(printer!.id!);
+    if (!mounted) return;
+    setState(() {
+      _nozzles = loaded.isEmpty
+          ? <_NozzleDraft>[
+              _NozzleDraft(
+                position: 1,
+                type: printer.nozzleType,
+                size: printer.nozzleSize,
+                hours: printer.totalPrintHours,
+              ),
+            ]
+          : loaded.map(_NozzleDraft.fromNozzle).toList();
+    });
+  }
+
+  void _addNozzle() {
+    final nozzles = _nozzles;
+    if (nozzles == null) return;
+    setState(() {
+      nozzles.add(_NozzleDraft(position: nozzles.length + 1));
+    });
+  }
+
+  Future<void> _removeNozzle(_NozzleDraft draft) async {
+    final nozzles = _nozzles;
+    if (nozzles == null || nozzles.length <= 1) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove ${draft.name}?'),
+        content: const Text(
+          'Any maintenance tasks assigned to this nozzle are removed with it. '
+          'Past log entries are kept.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => nozzles.remove(draft));
+    // The card is still in the tree for this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) => draft.dispose());
   }
 
   @override
@@ -67,8 +132,10 @@ class _EditPrinterScreenState extends State<EditPrinterScreen> {
     _model.dispose();
     _serial.dispose();
     _hours.dispose();
-    _nozzleSize.dispose();
     _notes.dispose();
+    for (final draft in _nozzles ?? const <_NozzleDraft>[]) {
+      draft.dispose();
+    }
     super.dispose();
   }
 
@@ -85,9 +152,12 @@ class _EditPrinterScreenState extends State<EditPrinterScreen> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    final nozzles = _nozzles;
+    if (nozzles == null || nozzles.isEmpty) return;
     setState(() => _saving = true);
 
     final existing = widget.printer;
+    final primary = nozzles.first;
     final printer = Printer(
       id: existing?.id,
       name: _name.text.trim(),
@@ -96,8 +166,10 @@ class _EditPrinterScreenState extends State<EditPrinterScreen> {
       serialNumber: _serial.text.trim(),
       purchaseDate: _purchaseDate,
       totalPrintHours: double.tryParse(_hours.text.trim().replaceAll(',', '.')) ?? 0,
-      nozzleType: _nozzleType,
-      nozzleSize: _nozzleSize.text.trim(),
+      // The legacy columns mirror the first nozzle, so older backups and any
+      // code that has not been told about nozzles still shows something.
+      nozzleType: primary.type,
+      nozzleSize: primary.sizeController.text.trim(),
       buildPlate: _buildPlate,
       notes: _notes.text.trim(),
       archived: existing?.archived ?? false,
@@ -105,20 +177,48 @@ class _EditPrinterScreenState extends State<EditPrinterScreen> {
     );
 
     try {
+      final int printerId;
       if (_isEditing) {
         await _repository.update(printer);
+        printerId = existing!.id!;
       } else {
-        final id = await _repository.insert(printer);
+        printerId = await _repository.insert(printer);
         if (_seedDefaults) {
           // The clock starts now, so a machine added today does not open with
           // eight immediately-overdue jobs.
           await _tasks.seedDefaultSchedules(
-            printerId: id,
+            printerId: printerId,
             at: DateTime.now(),
             hours: printer.totalPrintHours,
           );
         }
       }
+
+      final nozzleRepository = NozzleRepository();
+      final kept = <int>{};
+      for (var i = 0; i < nozzles.length; i++) {
+        final draft = nozzles[i];
+        final nozzle = draft.toNozzle(printerId, i + 1);
+        if (draft.id == null) {
+          draft.id = await nozzleRepository.insert(nozzle);
+          // Without this the cleanup below would delete the nozzle that was
+          // just added, since it is not among the ids the form started with.
+          kept.add(draft.id!);
+        } else {
+          await nozzleRepository.update(nozzle);
+          kept.add(draft.id!);
+        }
+      }
+
+      if (_isEditing) {
+        final stored = await nozzleRepository.forPrinter(printerId);
+        for (final nozzle in stored) {
+          if (nozzle.id != null && !kept.contains(nozzle.id)) {
+            await nozzleRepository.delete(nozzle.id!);
+          }
+        }
+      }
+
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (error) {
@@ -126,6 +226,80 @@ class _EditPrinterScreenState extends State<EditPrinterScreen> {
       setState(() => _saving = false);
       showSnack(context, 'Could not save printer: $error');
     }
+  }
+
+  Widget _nozzleCard(_NozzleDraft draft) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    draft.name,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if ((_nozzles?.length ?? 0) > 1)
+                  IconButton(
+                    tooltip: 'Remove nozzle',
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    onPressed: () => _removeNozzle(draft),
+                  ),
+              ],
+            ),
+            TextFormField(
+              controller: draft.labelController,
+              decoration: const InputDecoration(
+                labelText: 'Label (optional)',
+                hintText: 'e.g. Hardened 0.4',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            PresetChoiceField(
+              label: 'Type',
+              presets: nozzleTypes,
+              value: draft.type,
+              hint: 'e.g. CHT brass',
+              onChanged: (value) => setState(() => draft.type = value),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextFormField(
+                    controller: draft.sizeController,
+                    decoration: const InputDecoration(
+                      labelText: 'Size',
+                      hintText: 'e.g. 0.4 mm',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextFormField(
+                    controller: draft.hoursController,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Print hours',
+                      suffixText: 'h',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -241,24 +415,26 @@ class _EditPrinterScreenState extends State<EditPrinterScreen> {
               },
             ),
             const SizedBox(height: 24),
-            const SectionHeader(title: 'Setup'),
-            PresetChoiceField(
-              label: 'Nozzle type',
-              presets: nozzleTypes,
-              value: _nozzleType,
-              hint: 'e.g. CHT brass',
-              onChanged: (value) => _nozzleType = value,
+            SectionHeader(
+              title: 'Nozzles',
+              trailing: _nozzles == null ? null : '${_nozzles!.length}',
             ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _nozzleSize,
-              textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'Nozzle size',
-                hintText: 'e.g. 0.4 mm',
-                border: OutlineInputBorder(),
+            if (_nozzles == null)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else ...<Widget>[
+              for (final draft in _nozzles!) _nozzleCard(draft),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _addNozzle,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add nozzle'),
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 12),
             PresetChoiceField(
               label: 'Build plate installed',
@@ -308,5 +484,62 @@ class _EditPrinterScreenState extends State<EditPrinterScreen> {
         ),
       ),
     );
+  }
+}
+
+/// One nozzle being edited in the form. Controllers are created with the
+/// printer and disposed with it (or when the card is removed).
+class _NozzleDraft {
+  _NozzleDraft({
+    this.id,
+    required this.position,
+    String? label,
+    this.type,
+    String? size,
+    double hours = 0,
+  })  : labelController = TextEditingController(text: label ?? ''),
+        sizeController = TextEditingController(text: size ?? ''),
+        hoursController = TextEditingController(
+          text: hours == 0 ? '' : formatHours(hours),
+        );
+
+  factory _NozzleDraft.fromNozzle(Nozzle nozzle) => _NozzleDraft(
+        id: nozzle.id,
+        position: nozzle.position,
+        label: nozzle.label,
+        type: nozzle.nozzleType,
+        size: nozzle.nozzleSize,
+        hours: nozzle.totalPrintHours,
+      );
+
+  int? id;
+  final int position;
+  final TextEditingController labelController;
+  final TextEditingController sizeController;
+  final TextEditingController hoursController;
+  String? type;
+
+  String get name {
+    final trimmed = labelController.text.trim();
+    return trimmed.isEmpty ? 'Nozzle $position' : trimmed;
+  }
+
+  Nozzle toNozzle(int printerId, int position) => Nozzle(
+        id: id,
+        printerId: printerId,
+        position: position,
+        label: labelController.text,
+        nozzleType: type,
+        nozzleSize: sizeController.text,
+        totalPrintHours: double.tryParse(
+              hoursController.text.trim().replaceAll(',', '.'),
+            ) ??
+            0,
+      );
+
+  void dispose() {
+    labelController.dispose();
+    sizeController.dispose();
+    hoursController.dispose();
   }
 }

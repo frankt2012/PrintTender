@@ -26,6 +26,7 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
   final _printers = PrinterRepository();
   final _tasks = TaskRepository();
   final _logs = LogRepository();
+  final _nozzleRepo = NozzleRepository();
 
   final _title = TextEditingController();
   final _hours = TextEditingController();
@@ -35,6 +36,7 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
 
   List<Printer> _printerOptions = const <Printer>[];
   List<PrinterTask> _scheduleOptions = const <PrinterTask>[];
+  List<Nozzle> _nozzleOptions = const <Nozzle>[];
 
   /// Dropdowns are keyed by id rather than by model object, because [Printer]
   /// has no value equality and an instance arriving from another screen would
@@ -43,6 +45,11 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
 
   int _selectedTaskValue = _adHocValue;
   DateTime _performedAt = DateTime.now();
+
+  /// Which toolhead a one-off job belongs to; 0 means the whole printer. A
+  /// scheduled task carries its own nozzle instead.
+  int _nozzleTarget = 0;
+
   bool _loading = true;
   bool _saving = false;
 
@@ -63,11 +70,40 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
     return schedule == null || schedule.intervalHours != null;
   }
 
-  /// Seeds the hours field with the printer's current reading, so the usual
-  /// action is accepting it or typing the newer number.
-  void _prefillHours(Printer? printer) {
-    _hours.text = printer == null ? '' : formatHours(printer.totalPrintHours);
+  /// Seeds the hours field with the current reading of whatever this job is
+  /// measured against — the nozzle's own odometer, or the machine's.
+  void _prefillHours({int? nozzleId}) {
+    if (_printer == null) {
+      _hours.text = '';
+      return;
+    }
+    _hours.text = formatHours(_odometerFor(nozzleId));
   }
+
+  /// The nozzle a one-off job is being recorded against, if any.
+  Nozzle? _nozzleById(int? id) {
+    if (id == null) return null;
+    for (final nozzle in _nozzleOptions) {
+      if (nozzle.id == id) return nozzle;
+    }
+    return null;
+  }
+
+  double _odometerFor(int? nozzleId) {
+    return _nozzleById(nozzleId)?.totalPrintHours ??
+        _printer?.totalPrintHours ??
+        0;
+  }
+
+  /// The nozzle this entry belongs to: the schedule's, or the one picked for a
+  /// one-off job.
+  int? get _effectiveNozzleId {
+    final schedule = _selectedSchedule;
+    if (schedule != null) return schedule.nozzleId;
+    return _nozzleTarget == 0 ? null : _nozzleTarget;
+  }
+
+  Nozzle? get _effectiveNozzle => _nozzleById(_effectiveNozzleId);
 
   @override
   void initState() {
@@ -95,8 +131,10 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
     }
 
     var schedules = const <PrinterTask>[];
+    var nozzles = const <Nozzle>[];
     if (printerId != null) {
       schedules = await _tasks.schedulesFor(printerId);
+      nozzles = await _nozzleRepo.forPrinter(printerId);
     }
 
     final preselected = widget.initialSchedule;
@@ -109,7 +147,11 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
       _printerOptions = printers;
       _selectedPrinterId = printerId;
       _scheduleOptions = schedules;
-      _prefillHours(_find(printers, printerId));
+      _nozzleOptions = nozzles;
+      final nozzleId =
+          matchIndex >= 0 ? schedules[matchIndex].nozzleId : null;
+      _nozzleTarget = nozzleId ?? 0;
+      _prefillHours(nozzleId: nozzleId);
       if (matchIndex >= 0) {
         _selectedTaskValue = schedules[matchIndex].id!;
         _title.text = schedules[matchIndex].taskName;
@@ -120,28 +162,41 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
 
   Future<void> _onPrinterChanged(int? printerId) async {
     if (printerId == null) return;
-    final selected = _find(_printerOptions, printerId);
     setState(() {
       _selectedPrinterId = printerId;
       _selectedTaskValue = _adHocValue;
       _scheduleOptions = const <PrinterTask>[];
-      _prefillHours(selected);
+      _nozzleOptions = const <Nozzle>[];
+      _nozzleTarget = 0;
+      _prefillHours();
       _loading = true;
     });
     final schedules = await _tasks.schedulesFor(printerId);
+    final nozzles = await _nozzleRepo.forPrinter(printerId);
     if (!mounted) return;
     setState(() {
       _scheduleOptions = schedules;
+      _nozzleOptions = nozzles;
       _loading = false;
     });
   }
 
   void _onTaskChanged(int? value) {
     if (value == null) return;
+    final match = _scheduleOptions.where((s) => s.id == value).toList();
+    final schedule = match.isEmpty ? null : match.first;
     setState(() {
       _selectedTaskValue = value;
-      final match = _scheduleOptions.where((s) => s.id == value);
-      _title.text = match.isEmpty ? '' : match.first.taskName;
+      _title.text = schedule?.taskName ?? '';
+      _nozzleTarget = schedule?.nozzleId ?? 0;
+      _prefillHours(nozzleId: schedule?.nozzleId);
+    });
+  }
+
+  void _onNozzleTargetChanged(int? value) {
+    setState(() {
+      _nozzleTarget = value ?? 0;
+      _prefillHours(nozzleId: _nozzleTarget == 0 ? null : _nozzleTarget);
     });
   }
 
@@ -179,6 +234,7 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
     if (!_formKey.currentState!.validate()) return;
 
     final schedule = _selectedSchedule;
+    final nozzleId = _effectiveNozzleId;
     final hours = _hoursValue;
     final cost = double.tryParse(_cost.text.trim().replaceAll(',', '.'));
 
@@ -187,6 +243,7 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
       await _logs.insert(LogEntry(
         printerId: printer.id!,
         printerTaskId: schedule?.id,
+        nozzleId: nozzleId,
         title: schedule?.taskName ?? _title.text.trim(),
         performedAt: _performedAt,
         hoursAtService: hours,
@@ -204,9 +261,15 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
         );
       }
 
-      // A logged reading is the odometer: if the machine now reports more hours
-      // than we had recorded, move the total forward to match. Never backwards.
-      if (hours != null && hours > printer.totalPrintHours) {
+      // A logged reading is the odometer it was taken from: move that forward
+      // to match, never backwards. A nozzle job reads the nozzle's hours, so it
+      // leaves the machine total alone.
+      final nozzle = _nozzleById(nozzleId);
+      if (hours != null && nozzle != null && hours > nozzle.totalPrintHours) {
+        await _nozzleRepo.update(nozzle.copyWith(totalPrintHours: hours));
+      } else if (hours != null &&
+          nozzleId == null &&
+          hours > printer.totalPrintHours) {
         await _printers.setPrintHours(printer.id!, hours);
       }
 
@@ -308,12 +371,41 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
                 ..._scheduleOptions.map(
                   (s) => DropdownMenuItem<int>(
                     value: s.id,
-                    child: Text(s.taskName, overflow: TextOverflow.ellipsis),
+                    child: Text(
+                      s.nozzleLabel == null
+                          ? s.taskName
+                          : '${s.taskName}  ·  ${s.nozzleLabel}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
               ],
               onChanged: _saving ? null : _onTaskChanged,
             ),
+            if (_selectedSchedule == null && _nozzleOptions.length > 1) ...[
+              const SizedBox(height: 16),
+              DropdownButtonFormField<int>(
+                initialValue: _nozzleTarget,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Applies to',
+                  helperText: 'Which toolhead wore for this job.',
+                  border: OutlineInputBorder(),
+                ),
+                items: <DropdownMenuItem<int>>[
+                  const DropdownMenuItem<int>(
+                    value: 0,
+                    child: Text('Whole printer'),
+                  ),
+                  for (final nozzle in _nozzleOptions)
+                    DropdownMenuItem<int>(
+                      value: nozzle.id,
+                      child: Text(nozzle.displayName),
+                    ),
+                ],
+                onChanged: _saving ? null : _onNozzleTargetChanged,
+              ),
+            ],
             if (_selectedSchedule == null) ...[
               const SizedBox(height: 16),
               TextFormField(
@@ -354,10 +446,13 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
-                  labelText: 'Print hours at service',
+                  labelText: _effectiveNozzle == null
+                      ? 'Print hours at service'
+                      : 'Nozzle hours at service',
                   helperText: printer == null
                       ? null
-                      : 'Printer currently reads ${formatHours(printer.totalPrintHours)} h',
+                      : '${_effectiveNozzle?.displayName ?? 'Printer'} currently '
+                          'reads ${formatHours(_odometerFor(_effectiveNozzleId))} h',
                   suffixText: 'h',
                   border: const OutlineInputBorder(),
                 ),

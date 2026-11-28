@@ -7,6 +7,34 @@ All notable changes to PrintTender are documented here. The format follows
 The release workflow takes each GitHub release's body from the matching section
 below, so the entry has to exist before the tag is pushed.
 
+## [1.5.0] - 2026-11-27
+
+### Added
+
+- **Per-nozzle tracking.** A printer is no longer one nozzle: the printer form now
+  holds a list of them, each with its own label, type, size and print-hour
+  odometer. On a multi-toolhead machine a scheduled task can belong to the whole
+  printer or to a single nozzle, and it wears against that nozzle's hours. Logging
+  a nozzle job moves only the nozzle; the machine total stays where it was. Past
+  log entries show which nozzle was serviced.
+- **Snooze a task.** Each schedule's menu offers Snooze 1 day, 3 days, 1 week or
+  1 month, plus Clear snooze. A snoozed schedule drops out of the dashboard and the
+  daily digest until the date passes, and keeps its interval untouched meanwhile.
+  It stays in the printer's own schedule, badged Snoozed with the date, in the
+  place its wear puts it, so the snooze can be cleared where it was set.
+
+### Changed
+
+- Existing printers gain a single nozzle that carries the type, size and hours
+  they already recorded, so nothing has to be re-entered.
+- Backups are now format 2 and include nozzles. Format-1 backups still restore and
+  come back with one nozzle per printer.
+- A one-off log entry can name the toolhead it was for when the printer has more
+  than one.
+- A task that has never been done counts as fully overdue, so its card sorts with
+  the overdue jobs and draws a full bar, rather than sitting at the bottom looking
+  untouched.
+
 ## [1.4.0] - 2026-11-15
 
 ### Added

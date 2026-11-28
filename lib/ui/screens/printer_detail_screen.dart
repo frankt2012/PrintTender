@@ -46,10 +46,12 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
   final _printers = PrinterRepository();
   final _tasks = TaskRepository();
   final _logs = LogRepository();
+  final _nozzleRepo = NozzleRepository();
 
   Printer? _printer;
   List<PrinterTask> _schedules = const <PrinterTask>[];
   List<LogEntry> _entries = const <LogEntry>[];
+  List<Nozzle> _nozzles = const <Nozzle>[];
   bool _loading = true;
   Object? _error;
 
@@ -76,11 +78,13 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
       }
       final schedules = await _tasks.schedulesFor(printer.id!);
       final entries = await _logs.forPrinter(printer.id!);
+      final nozzles = await _nozzleRepo.forPrinter(printer.id!);
       if (!mounted) return;
       setState(() {
         _printer = printer;
         _schedules = schedules;
         _entries = entries;
+        _nozzles = nozzles;
         _error = null;
         _loading = false;
       });
@@ -95,6 +99,14 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
 
   // -- actions ---------------------------------------------------------------
 
+  /// Reloads this pane and tells the surrounding shell, so the sidebar's
+  /// per-printer badges and the dashboard's attention list do not keep showing
+  /// counts from before the change.
+  Future<void> _refresh() async {
+    await _load();
+    widget.onChanged?.call();
+  }
+
   Future<void> _editPrinter() async {
     final saved = await Navigator.of(context).push<bool>(
       pushPage(
@@ -103,10 +115,7 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
         maxHeight: 640,
       ),
     );
-    if (saved == true) {
-      await _load();
-      widget.onChanged?.call();
-    }
+    if (saved == true) await _refresh();
   }
 
   Future<void> _deletePrinter() async {
@@ -148,7 +157,7 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
     );
     if (result == null || result < 0) return;
     await _printers.setPrintHours(printer.id!, result);
-    await _load();
+    await _refresh();
   }
 
   Future<void> _addLogEntry() async {
@@ -159,15 +168,20 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
         maxHeight: 660,
       ),
     );
-    if (saved == true) await _load();
+    if (saved == true) await _refresh();
   }
 
   Future<void> _assignTask() async {
     final printer = _printer!;
     final definitions = await _tasks.definitions();
     final assigned = _schedules.map((s) => s.taskId).toSet();
-    final available =
-        definitions.where((d) => !assigned.contains(d.id)).toList();
+
+    // A task can live on the whole printer and again on each nozzle, so it is
+    // only "used up" once every one of those slots has a schedule.
+    final slots = _nozzles.length + 1;
+    final available = definitions
+        .where((d) => assigned.where((id) => id == d.id).length < slots)
+        .toList();
 
     if (!mounted) return;
 
@@ -250,6 +264,13 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
     );
     if (chosen == null || !mounted) return;
 
+    final taken = _schedules
+        .where((s) => s.taskId == chosen.id && s.nozzleId != null)
+        .map((s) => s.nozzleId!)
+        .toSet();
+    final wholePrinterTaken =
+        _schedules.any((s) => s.taskId == chosen.id && s.nozzleId == null);
+
     final result = await showDialog<_ScheduleResult>(
       context: context,
       builder: (_) => _ScheduleDialog(
@@ -259,6 +280,9 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
         initialDays: chosen.intervalDays,
         initialMonths: chosen.intervalMonths,
         printerHours: printer.totalPrintHours,
+        nozzles: _nozzles,
+        takenNozzleIds: taken,
+        wholePrinterTaken: wholePrinterTaken,
       ),
     );
     if (result == null) return;
@@ -269,12 +293,14 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
       intervalHours: result.intervalHours,
       intervalDays: result.intervalDays,
       intervalMonths: result.intervalMonths,
+      nozzleId: result.nozzleId,
     );
     if (result.lastDoneAt != null || result.lastDoneHours != null) {
       await _tasks.updateSchedule(PrinterTask(
         id: id,
         printerId: printer.id!,
         taskId: chosen.id!,
+        nozzleId: result.nozzleId,
         intervalHours: result.intervalHours,
         intervalDays: result.intervalDays,
         intervalMonths: result.intervalMonths,
@@ -284,7 +310,7 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
         taskName: chosen.name,
       ));
     }
-    await _load();
+    await _refresh();
   }
 
   /// Groups the picker's choices by their library category, preserving the
@@ -301,6 +327,10 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
   }
 
   Future<void> _editSchedule(PrinterTask schedule) async {
+    // This schedule's own target is never a conflict with itself.
+    final siblings = _schedules.where(
+      (s) => s.taskId == schedule.taskId && s.id != schedule.id,
+    );
     final result = await showDialog<_ScheduleResult>(
       context: context,
       builder: (_) => _ScheduleDialog(
@@ -313,6 +343,13 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
         initialLastDoneHours: schedule.lastDoneHours,
         initialEnabled: schedule.enabled,
         printerHours: _printer!.totalPrintHours,
+        nozzles: _nozzles,
+        initialNozzleId: schedule.nozzleId,
+        takenNozzleIds: siblings
+            .where((s) => s.nozzleId != null)
+            .map((s) => s.nozzleId!)
+            .toSet(),
+        wholePrinterTaken: siblings.any((s) => s.nozzleId == null),
       ),
     );
     if (result == null) return;
@@ -321,6 +358,7 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
       id: schedule.id,
       printerId: schedule.printerId,
       taskId: schedule.taskId,
+      nozzleId: result.nozzleId,
       intervalHours: result.intervalHours,
       intervalDays: result.intervalDays,
       intervalMonths: result.intervalMonths,
@@ -330,26 +368,52 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
       taskName: schedule.taskName,
       taskDescription: schedule.taskDescription,
     ));
-    await _load();
+    await _refresh();
+  }
+
+  /// The odometer a schedule is measured against: its own nozzle's, or the
+  /// machine's for a whole-printer job.
+  double _hoursFor(PrinterTask schedule) {
+    final nozzleId = schedule.nozzleId;
+    if (nozzleId != null) {
+      for (final nozzle in _nozzles) {
+        if (nozzle.id == nozzleId) return nozzle.totalPrintHours;
+      }
+    }
+    return _printer?.totalPrintHours ?? 0;
+  }
+
+  Future<void> _snooze(PrinterTask schedule, Duration duration) async {
+    await _tasks.snooze(schedule.id!, DateTime.now().add(duration));
+    await _refresh();
+    if (!mounted) return;
+    showSnack(context, 'Snoozed "${schedule.taskName}"');
+  }
+
+  Future<void> _clearSnooze(PrinterTask schedule) async {
+    await _tasks.clearSnooze(schedule.id!);
+    await _refresh();
   }
 
   Future<void> _markDoneNow(PrinterTask schedule) async {
     final printer = _printer!;
     final now = DateTime.now();
+    final hours = _hoursFor(schedule);
     await _logs.insert(LogEntry(
       printerId: printer.id!,
       printerTaskId: schedule.id,
+      nozzleId: schedule.nozzleId,
       title: schedule.taskName,
       performedAt: now,
-      hoursAtService: printer.totalPrintHours,
+      hoursAtService: hours,
       createdAt: now,
     ));
     await _tasks.markDone(
       printerTaskId: schedule.id!,
       performedAt: now,
-      hoursAtService: printer.totalPrintHours,
+      hoursAtService: hours,
     );
-    await _load();
+    await _refresh();
     if (!mounted) return;
     showSnack(context, 'Logged "${schedule.taskName}"');
   }
@@ -377,23 +441,31 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
     );
     if (confirmed != true) return;
     await _tasks.removeSchedule(schedule.id!);
-    await _load();
+    await _refresh();
   }
 
   Future<void> _deleteEntry(LogEntry entry) async {
     await _logs.delete(entry.id!);
-    await _load();
+    await _refresh();
   }
 
   // -- build -----------------------------------------------------------------
 
   int get _overdueCount => _schedules.where((s) {
-        final info = DueStatus.evaluate(printer: _printer!, schedule: s);
+        final info = DueStatus.evaluate(
+          printer: _printer!,
+          schedule: s,
+          nozzleHours: _hoursFor(s),
+        );
         return info.level == DueLevel.overdue;
       }).length;
 
   int get _dueSoonCount => _schedules.where((s) {
-        final info = DueStatus.evaluate(printer: _printer!, schedule: s);
+        final info = DueStatus.evaluate(
+          printer: _printer!,
+          schedule: s,
+          nozzleHours: _hoursFor(s),
+        );
         return info.level == DueLevel.dueSoon;
       }).length;
 
@@ -485,6 +557,7 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
             printer: printer,
             overdue: _overdueCount,
             dueSoon: _dueSoonCount,
+            nozzles: _nozzles,
             onEditHours: _editHours,
           ),
           const TabBar(
@@ -615,10 +688,22 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
                   label: 'due soon',
                   color: dueSoon > 0 ? MacColors.orangeFor(theme.brightness) : null,
                 ),
-                if (printer.nozzleLabel.isNotEmpty)
+                if (_nozzles.length == 1)
                   _SetupChip(
                     icon: Icons.print_outlined,
-                    parts: [(label: 'Nozzle', value: printer.nozzleLabel)],
+                    parts: [
+                      (
+                        label: 'Nozzle',
+                        value: _nozzles.first.specLabel.isEmpty
+                            ? _nozzles.first.displayName
+                            : _nozzles.first.specLabel,
+                      ),
+                    ],
+                  )
+                else if (_nozzles.length > 1)
+                  _SetupChip(
+                    icon: Icons.print_outlined,
+                    parts: [(label: 'Nozzles', value: '${_nozzles.length}')],
                   ),
                 if (printer.buildPlate != null)
                   _SetupChip(
@@ -667,15 +752,33 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
 
   Widget _buildScheduleTab(Printer printer) {
     // Most urgent first: whatever has burned through the largest share of its
-    // interval sits at the top, so the eye lands on what needs doing.
+    // interval sits at the top, so the eye lands on what needs doing. A
+    // snoozed task keeps that position — it is hidden from the dashboard, not
+    // from the list it has to be cleared from — so it is ranked by the wear it
+    // would show without the snooze.
     final ranked = _schedules
-        .map((schedule) => (
-              schedule: schedule,
-              info: DueStatus.evaluate(printer: printer, schedule: schedule),
-            ))
+        .map((schedule) {
+          final hours = _hoursFor(schedule);
+          final info = DueStatus.evaluate(
+            printer: printer,
+            schedule: schedule,
+            nozzleHours: hours,
+          );
+          final rankedBy = info.level == DueLevel.snoozed
+              ? DueStatus.evaluate(
+                  printer: printer,
+                  schedule: schedule.copyWith(clearSnoozedUntil: true),
+                  nozzleHours: hours,
+                )
+              : info;
+          return (
+            schedule: schedule,
+            info: info,
+            progress: rankedBy.progress ?? -1,
+          );
+        })
         .toList()
-      ..sort((a, b) =>
-          (b.info.progress ?? -1).compareTo(a.info.progress ?? -1));
+      ..sort((a, b) => b.progress.compareTo(a.progress));
 
     return CustomScrollView(
       slivers: <Widget>[
@@ -713,6 +816,8 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
                   onTap: () => _editSchedule(row.schedule),
                   onMarkDone: () => _markDoneNow(row.schedule),
                   onRemove: () => _removeSchedule(row.schedule),
+                  onSnooze: (duration) => _snooze(row.schedule, duration),
+                  onClearSnooze: () => _clearSnooze(row.schedule),
                 );
               },
             ),
@@ -757,7 +862,8 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
       formatDate(entry.performedAt) +
           (entry.hoursAtService != null
               ? '  ·  ${formatHours(entry.hoursAtService!)} h'
-              : ''),
+              : '') +
+          (entry.nozzleLabel != null ? '  ·  ${entry.nozzleLabel}' : ''),
     ];
     if (entry.partsUsed != null) lines.add('Parts: ${entry.partsUsed}');
     if (entry.cost != null) lines.add('Cost: ${formatMoney(entry.cost!)}');
@@ -775,12 +881,14 @@ class _HeaderCard extends StatelessWidget {
     required this.printer,
     required this.overdue,
     required this.dueSoon,
+    required this.nozzles,
     required this.onEditHours,
   });
 
   final Printer printer;
   final int overdue;
   final int dueSoon;
+  final List<Nozzle> nozzles;
   final VoidCallback onEditHours;
 
   @override
@@ -850,17 +958,25 @@ class _HeaderCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(printer.notes!, style: theme.textTheme.bodySmall),
           ],
-          if (printer.nozzleLabel.isNotEmpty ||
-              printer.buildPlate != null) ...[
+          if (nozzles.isNotEmpty || printer.buildPlate != null) ...[
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: <Widget>[
-                if (printer.nozzleLabel.isNotEmpty)
+                if (nozzles.isNotEmpty)
                   _SetupChip(
                     icon: Icons.local_fire_department_outlined,
-                    parts: [(label: 'Nozzle', value: printer.nozzleLabel)],
+                    parts: [
+                      nozzles.length == 1
+                          ? (
+                              label: 'Nozzle',
+                              value: nozzles.first.specLabel.isEmpty
+                                  ? nozzles.first.displayName
+                                  : nozzles.first.specLabel,
+                            )
+                          : (label: 'Nozzles', value: '${nozzles.length}'),
+                    ],
                   ),
                 if (printer.buildPlate != null)
                   _SetupChip(
@@ -1005,6 +1121,8 @@ class _ScheduleCard extends StatelessWidget {
     required this.onTap,
     required this.onMarkDone,
     required this.onRemove,
+    required this.onSnooze,
+    required this.onClearSnooze,
   });
 
   final PrinterTask schedule;
@@ -1012,6 +1130,8 @@ class _ScheduleCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onMarkDone;
   final VoidCallback onRemove;
+  final ValueChanged<Duration> onSnooze;
+  final VoidCallback onClearSnooze;
 
   @override
   Widget build(BuildContext context) {
@@ -1035,9 +1155,29 @@ class _ScheduleCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Expanded(
-                    child: Text(
-                      schedule.taskName,
-                      style: theme.textTheme.titleSmall,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          schedule.taskName,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        if (schedule.nozzleLabel != null)
+                          Text(
+                            schedule.nozzleLabel!,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        if (schedule.snoozedUntil != null &&
+                            info.level == DueLevel.snoozed)
+                          Text(
+                            'Snoozed until ${formatDate(schedule.snoozedUntil!)}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -1045,14 +1185,50 @@ class _ScheduleCard extends StatelessWidget {
                   PopupMenuButton<String>(
                     onSelected: (value) {
                       if (value == 'done') onMarkDone();
+                      if (value == 'snooze1') {
+                        onSnooze(const Duration(days: 1));
+                      }
+                      if (value == 'snooze3') {
+                        onSnooze(const Duration(days: 3));
+                      }
+                      if (value == 'snooze7') {
+                        onSnooze(const Duration(days: 7));
+                      }
+                      if (value == 'snooze30') {
+                        onSnooze(const Duration(days: 30));
+                      }
+                      if (value == 'unsnooze') onClearSnooze();
                       if (value == 'remove') onRemove();
                     },
-                    itemBuilder: (context) => const <PopupMenuEntry<String>>[
-                      PopupMenuItem<String>(
+                    itemBuilder: (context) => <PopupMenuEntry<String>>[
+                      const PopupMenuItem<String>(
                         value: 'done',
                         child: Text('Mark done now'),
                       ),
-                      PopupMenuItem<String>(
+                      const PopupMenuDivider(),
+                      const PopupMenuItem<String>(
+                        value: 'snooze1',
+                        child: Text('Snooze 1 day'),
+                      ),
+                      const PopupMenuItem<String>(
+                        value: 'snooze3',
+                        child: Text('Snooze 3 days'),
+                      ),
+                      const PopupMenuItem<String>(
+                        value: 'snooze7',
+                        child: Text('Snooze 1 week'),
+                      ),
+                      const PopupMenuItem<String>(
+                        value: 'snooze30',
+                        child: Text('Snooze 1 month'),
+                      ),
+                      if (schedule.snoozedUntil != null)
+                        const PopupMenuItem<String>(
+                          value: 'unsnooze',
+                          child: Text('Clear snooze'),
+                        ),
+                      const PopupMenuDivider(),
+                      const PopupMenuItem<String>(
                         value: 'remove',
                         child: Text('Remove from schedule'),
                       ),
@@ -1100,6 +1276,7 @@ class _ScheduleResult {
     this.lastDoneAt,
     this.lastDoneHours,
     this.enabled = true,
+    this.nozzleId,
   });
 
   final double? intervalHours;
@@ -1108,12 +1285,17 @@ class _ScheduleResult {
   final DateTime? lastDoneAt;
   final double? lastDoneHours;
   final bool enabled;
+  final int? nozzleId;
 }
 
 class _ScheduleDialog extends StatefulWidget {
   const _ScheduleDialog({
     required this.heading,
     required this.printerHours,
+    this.nozzles = const <Nozzle>[],
+    this.takenNozzleIds = const <int>{},
+    this.wholePrinterTaken = false,
+    this.initialNozzleId,
     this.taskDescription,
     this.initialHours,
     this.initialDays,
@@ -1126,6 +1308,13 @@ class _ScheduleDialog extends StatefulWidget {
   final String heading;
   final String? taskDescription;
   final double printerHours;
+  final List<Nozzle> nozzles;
+
+  /// Targets that already carry this task. They are hidden from the picker so
+  /// one job cannot be scheduled twice on the same nozzle.
+  final Set<int> takenNozzleIds;
+  final bool wholePrinterTaken;
+  final int? initialNozzleId;
   final double? initialHours;
   final int? initialDays;
   final int? initialMonths;
@@ -1147,9 +1336,23 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
   DateTime? _lastDoneAt;
   bool _enabled = true;
 
+  /// 0 means the whole printer; otherwise a nozzle id.
+  int _nozzleTarget = 0;
+
+  /// The odometer the hours field is measured against.
+  double get _currentHours {
+    if (_nozzleTarget != 0) {
+      for (final nozzle in widget.nozzles) {
+        if (nozzle.id == _nozzleTarget) return nozzle.totalPrintHours;
+      }
+    }
+    return widget.printerHours;
+  }
+
   @override
   void initState() {
     super.initState();
+    _nozzleTarget = widget.initialNozzleId ?? 0;
     _hours = TextEditingController(
       text: widget.initialHours == null ? '' : formatHours(widget.initialHours!),
     );
@@ -1197,6 +1400,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
       lastDoneAt: _lastDoneAt,
       lastDoneHours: double.tryParse(_lastHours.text.trim().replaceAll(',', '.')),
       enabled: _enabled,
+      nozzleId: _nozzleTarget == 0 ? null : _nozzleTarget,
     ));
   }
 
@@ -1220,6 +1424,33 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
+              if (widget.nozzles.length > 1) ...<Widget>[
+                DropdownButtonFormField<int>(
+                  initialValue: _nozzleTarget,
+                  decoration: const InputDecoration(
+                    labelText: 'Applies to',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: <DropdownMenuItem<int>>[
+                    if (!widget.wholePrinterTaken || _nozzleTarget == 0)
+                      const DropdownMenuItem<int>(
+                        value: 0,
+                        child: Text('Whole printer'),
+                      ),
+                    for (final nozzle in widget.nozzles)
+                      if (!widget.takenNozzleIds.contains(nozzle.id) ||
+                          nozzle.id == _nozzleTarget)
+                        DropdownMenuItem<int>(
+                          value: nozzle.id,
+                          child: Text(nozzle.displayName),
+                        ),
+                  ],
+                  onChanged: (value) {
+                    setState(() => _nozzleTarget = value ?? 0);
+                  },
+                ),
+                const SizedBox(height: 12),
+              ],
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text('Remind me every', style: theme.textTheme.labelLarge),
@@ -1296,7 +1527,7 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
                 decoration: InputDecoration(
                   labelText: 'Print hours at that time',
                   helperText:
-                      'Printer now reads ${formatHours(widget.printerHours)} h',
+                      'Printer now reads ${formatHours(_currentHours)} h',
                   suffixText: 'h',
                   border: const OutlineInputBorder(),
                 ),

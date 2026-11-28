@@ -1,3 +1,5 @@
+import 'package:intl/intl.dart';
+
 import '../data/models.dart';
 
 enum DueLevel {
@@ -9,6 +11,9 @@ enum DueLevel {
 
   /// At or past the interval.
   overdue,
+
+  /// Deliberately hidden until a chosen date.
+  snoozed,
 
   /// Disabled, or no interval configured — nothing to report.
   unscheduled,
@@ -61,6 +66,7 @@ class DueStatus {
   static DueInfo evaluate({
     required Printer printer,
     required PrinterTask schedule,
+    double? nozzleHours,
     DateTime? now,
   }) {
     final today = now ?? DateTime.now();
@@ -69,17 +75,36 @@ class DueStatus {
       return const DueInfo(level: DueLevel.unscheduled, label: 'Disabled');
     }
 
+    final snoozedUntil = schedule.snoozedUntil;
+    if (snoozedUntil != null && snoozedUntil.isAfter(today)) {
+      return DueInfo(
+        level: DueLevel.snoozed,
+        label: 'Snoozed until ${DateFormat.yMMMd().format(snoozedUntil)}',
+      );
+    }
+
+    // A schedule attached to a nozzle wears with that nozzle's own hours;
+    // everything else follows the machine odometer.
+    final hours = nozzleHours ?? printer.totalPrintHours;
+
     final hasHoursBaseline = schedule.lastDoneHours != null;
     final hasDaysBaseline = schedule.lastDoneAt != null;
 
-    // Never serviced: treat as due immediately.
+    // Never serviced: treat as due immediately, and as having consumed the
+    // whole interval. The dashboard already ranked it as the most urgent thing
+    // on the board; saying so in the progress figure makes the schedule agree
+    // and gives its card a full bar instead of an empty one.
     if (!hasHoursBaseline && !hasDaysBaseline) {
-      return const DueInfo(level: DueLevel.overdue, label: 'Never done');
+      return const DueInfo(
+        level: DueLevel.overdue,
+        label: 'Never done',
+        progress: 1,
+      );
     }
 
     double? hoursSince;
     if (schedule.intervalHours != null && hasHoursBaseline) {
-      final raw = printer.totalPrintHours - schedule.lastDoneHours!;
+      final raw = hours - schedule.lastDoneHours!;
       hoursSince = raw < 0 ? 0 : raw;
     }
 
@@ -192,6 +217,8 @@ class DueStatus {
         return 'Due soon';
       case DueLevel.unscheduled:
         return 'Not scheduled';
+      case DueLevel.snoozed:
+        return 'Snoozed';
       case DueLevel.ok:
         final parts = <String>[];
         final hourInterval = schedule.intervalHours;

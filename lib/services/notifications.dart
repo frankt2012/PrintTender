@@ -94,9 +94,10 @@ class ReminderService {
 
     final lines = <String>[];
     for (final item in attention.take(maxLines)) {
+      final nozzle = item.schedule.nozzleLabel;
       lines.add(
-        '${item.schedule.taskName} on ${item.printer.name} is '
-        '${item.info.label.toLowerCase()}',
+        '${item.schedule.taskName}${nozzle == null ? '' : ' · $nozzle'} on '
+        '${item.printer.name} is ${item.info.label.toLowerCase()}',
       );
     }
     if (attention.length > maxLines) {

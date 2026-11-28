@@ -83,6 +83,15 @@ void main() {
       ),
     );
     final library = await tasks.definitions();
+    await NozzleRepository().insert(
+      Nozzle(
+        printerId: id,
+        position: 1,
+        nozzleSize: '0.4 mm',
+        nozzleType: 'CHT brass',
+        totalPrintHours: 812.5,
+      ),
+    );
     for (final task in library.take(4)) {
       await tasks.assign(
         printerId: id,

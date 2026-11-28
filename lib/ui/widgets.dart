@@ -24,6 +24,8 @@ Color dueColor(BuildContext context, DueLevel level) {
       // Not the separator colour: on macOS `outline` is the hairline grey
       // (#D7D7D7), which is a badge label nobody can read in either appearance.
       return isMacOS ? scheme.onSurfaceVariant : scheme.outline;
+    case DueLevel.snoozed:
+      return scheme.onSurfaceVariant;
   }
 }
 
@@ -37,6 +39,8 @@ IconData dueIcon(DueLevel level) {
       return Icons.check_circle_outline;
     case DueLevel.unscheduled:
       return Icons.remove_circle_outline;
+    case DueLevel.snoozed:
+      return Icons.snooze;
   }
 }
 
@@ -75,7 +79,10 @@ class DueBadge extends StatelessWidget {
         border: Border.all(color: color.withValues(alpha: 0.40)),
       ),
       child: Text(
-        info.label,
+        // The card's own line carries the date; a badge that wide does not fit.
+        compact && info.level == DueLevel.snoozed ? 'Snoozed' : info.label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: color,
           fontWeight: FontWeight.w600,

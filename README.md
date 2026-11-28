@@ -51,8 +51,12 @@ does not recognise.
 ## What it does
 
 - **Printer inventory** — name, manufacturer, model, serial number, purchase date,
-  notes, a running total print-hours odometer, and the nozzle and build plate it is
-  set up with.
+  notes, a running total print-hours odometer, and the build plate it is set up
+  with.
+- **Per-nozzle tracking** — every printer holds one or more nozzles, each with its
+  own label, type, size and print-hour odometer. On a multi-toolhead machine a
+  schedule can belong to the whole printer or to one nozzle, and nozzle jobs wear
+  against that nozzle's own hours.
 - **Maintenance library** — 58 reusable task definitions (nozzle, belts, lead
   screws, linear rods, carbon rods, fans, PTFE tube, wiring, lubes, filters,
   resin-specific jobs, …) in nine categories, seeded on first run and fully
@@ -60,13 +64,17 @@ does not recognise.
   essentials are ticked as defaults.
 - **Per-printer schedules** — assign any library task to a printer and give it a
   trigger of *every N print hours*, *every N months*, or both.
+- **Snooze** — push a single schedule back a day, three days, a week or a month
+  without touching its interval. A snoozed job leaves the dashboard and the
+  digest alone until the date passes, but stays in the printer's schedule with a
+  Snoozed badge and its date, so it can be cleared from there.
 - **Reminders** — every schedule is graded **OK → Due soon (85% consumed) →
   Overdue**, and the dashboard surfaces everything that needs attention across the
   whole workshop, most urgent first. A local notification summarises the same list
   at a time you choose (09:00 by default), and stays silent when nothing is due.
 - **Maintenance log** — record what you did, when, at what print-hour reading, what
-  parts you used, what it cost, and any notes. Completing a scheduled task resets
-  its timer automatically.
+  parts you used, what it cost, and any notes — on the machine or on one of its
+  nozzles. Completing a scheduled task resets its timer automatically.
 - **History & costs** — per-printer history plus a running total of parts spend.
 - **Backup** — export the whole database to a JSON file through the system share
   sheet (Save to Files, Drive, email, …) and restore it from a file picker.
@@ -290,29 +298,38 @@ gh release create v1.0.1 --title "PrintTender 1.0.1" PrintTender-1.0.1.dmg \
 
 ```bash
 flutter analyze     # static analysis, currently clean
-flutter test        # 109 tests, all passing
+flutter test        # 123 tests, all passing
 ```
 
 Coverage:
 
 - `test/due_status_test.dart` — the OK / due-soon / overdue decision logic, including
   calendar-vs-hour triggers, the months maths (end-of-month clamping, leap years,
-  and month spans of 91–92 days), disabled tasks, and never-performed tasks.
+  and month spans of 91–92 days), disabled tasks, never-performed tasks, tasks
+  measured against a nozzle's own odometer, and snoozes that are still running or
+  have passed.
 - `test/database_test.dart` — runs the real SQLite schema end to end: library
   seeding, printer setup fields, months round-trips, joins, cascade deletes, cost
-  totals, archive filtering, and clearing optional fields.
+  totals, archive filtering, and clearing optional fields. Including the one that
+  matters for nozzles: deleting one drops its schedules, keeps its logs, and
+  leaves the log's nozzle link null.
 - `test/migration_test.dart` — builds a version-1 database by hand and opens it with
   the current code, proving the upgrade renames the original seeds in place (keeping
-  their schedules) and then tops the library up to the full set.
+  their schedules), tops the library up to the full set, and gives each printer the
+  single nozzle its old columns described.
 - `test/backup_test.dart` — snapshot / encode / decode / restore, including
-  replacing a non-empty database, refusing foreign files, and rejecting documents
-  from a newer format version.
+  replacing a non-empty database, refusing foreign files, rejecting documents
+  from a newer format version, nozzle round trips, and a format-1 backup growing
+  one nozzle per printer.
 - `test/app_flow_test.dart` — drives the actual UI at phone dimensions through
   adding a printer, assigning a task, seeing it flagged, and logging maintenance
   from the dashboard to clear it. Also covers the nozzle/build-plate setup fields,
   starting a printer with the eight essentials already scheduled, hiding the
   print-hours field on calendar-scheduled tasks, the dashboard odometer action, the
-  prefilled reading on an hour-scheduled task, and export writing a real backup.
+  prefilled reading on an hour-scheduled task, a nozzle job moving only that
+  nozzle's hours, adding a second nozzle and getting it back after saving,
+  scheduling a task onto a nozzle, snoozing a task off the dashboard and clearing
+  it, a one-off job logged against a nozzle, and export writing a real backup.
 - `test/reminder_test.dart` — the morning digest: no notification at all when
   nothing needs attention, how an overdue / due-soon / never-done schedule reads as
   a line of text, the cap that turns a long list into a count, and the equality
@@ -620,7 +637,9 @@ network traffic at all.
 - **Schema upgrades:** the schema is versioned and upgraded in place on open. Going
   from a v1 database renames the original eight seeded tasks (so any schedules
   already attached to them keep working) and then inserts whatever the full library
-  adds. A task you had deleted comes back as a fresh, unscheduled entry.
+  adds. A task you had deleted comes back as a fresh, unscheduled entry. Going from
+  v2 adds nozzles: each existing printer gets one carrying the type, size and hours
+  its own columns held, and its schedules keep pointing at the machine.
 - **Backups export, they do not sync.** The file is a plain JSON snapshot with row
   ids preserved, so foreign keys survive a restore. Importing *replaces everything*
   on the device after a confirmation prompt.

@@ -47,6 +47,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   final _printers = PrinterRepository();
   final _tasks = TaskRepository();
   final _logs = LogRepository();
+  final _nozzles = NozzleRepository();
 
   List<Printer> _printersList = const <Printer>[];
   Map<int, PrinterStatus> _statuses = const <int, PrinterStatus>{};
@@ -197,11 +198,22 @@ class _DashboardScreenState extends State<DashboardScreen>
       for (final printer in printers) {
         names[printer.id!] = printer.name;
         final schedules = await _tasks.schedulesFor(printer.id!);
+        final nozzles = await _nozzles.forPrinter(printer.id!);
+        final nozzleHours = <int, double>{
+          for (final nozzle in nozzles)
+            if (nozzle.id != null) nozzle.id!: nozzle.totalPrintHours,
+        };
         if (schedules.isNotEmpty) hasSchedule = true;
         var overdue = 0;
         var dueSoon = 0;
         for (final schedule in schedules) {
-          final info = DueStatus.evaluate(printer: printer, schedule: schedule);
+          final info = DueStatus.evaluate(
+            printer: printer,
+            schedule: schedule,
+            nozzleHours: schedule.nozzleId == null
+                ? null
+                : nozzleHours[schedule.nozzleId],
+          );
           if (info.level == DueLevel.overdue) overdue++;
           if (info.level == DueLevel.dueSoon) dueSoon++;
           if (info.level == DueLevel.overdue ||
@@ -221,8 +233,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
 
       attention.sort((a, b) {
-        final pa = a.info.progress ?? 2.0;
-        final pb = b.info.progress ?? 2.0;
+        final pa = a.info.progress ?? 1.0;
+        final pb = b.info.progress ?? 1.0;
         return pb.compareTo(pa);
       });
 
@@ -988,7 +1000,13 @@ class _AttentionTile extends StatelessWidget {
       child: ListTile(
         contentPadding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
         leading: Icon(dueIcon(item.info.level), color: color),
-        title: Text(item.schedule.taskName),
+        title: Text(
+          item.schedule.nozzleLabel == null
+              ? item.schedule.taskName
+              : '${item.schedule.taskName}  ·  ${item.schedule.nozzleLabel}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         subtitle: Text(
           '${item.printer.name}  ·  ${item.info.label}',
           maxLines: 1,
