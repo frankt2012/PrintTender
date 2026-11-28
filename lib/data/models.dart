@@ -370,7 +370,8 @@ class PrinterTask {
       taskName: taskName ?? this.taskName,
       taskDescription: taskDescription ?? this.taskDescription,
       nozzleId: clearNozzleId ? null : (nozzleId ?? this.nozzleId),
-      nozzleLabel: nozzleLabel ?? this.nozzleLabel,
+      // Display-only, and not a copyWith parameter: it comes from the join.
+      nozzleLabel: nozzleLabel,
       snoozedUntil:
           clearSnoozedUntil ? null : (snoozedUntil ?? this.snoozedUntil),
     );
