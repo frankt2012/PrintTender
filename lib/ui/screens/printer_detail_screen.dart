@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../services/due_status.dart';
+import '../../services/moonraker.dart';
+import '../../services/printer_sync.dart';
 import '../mac_controls.dart';
 import '../macos_theme.dart';
 import '../routes.dart';
@@ -47,11 +49,15 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
   final _tasks = TaskRepository();
   final _logs = LogRepository();
   final _nozzleRepo = NozzleRepository();
+  final _jobs = PrintJobRepository();
+  final _sync = PrinterSyncService();
 
   Printer? _printer;
   List<PrinterTask> _schedules = const <PrinterTask>[];
   List<LogEntry> _entries = const <LogEntry>[];
   List<Nozzle> _nozzles = const <Nozzle>[];
+  List<PrintJob> _prints = const <PrintJob>[];
+  bool _syncing = false;
   bool _loading = true;
   Object? _error;
 
@@ -79,12 +85,14 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
       final schedules = await _tasks.schedulesFor(printer.id!);
       final entries = await _logs.forPrinter(printer.id!);
       final nozzles = await _nozzleRepo.forPrinter(printer.id!);
+      final prints = await _jobs.forPrinter(printer.id!);
       if (!mounted) return;
       setState(() {
         _printer = printer;
         _schedules = schedules;
         _entries = entries;
         _nozzles = nozzles;
+        _prints = prints;
         _error = null;
         _loading = false;
       });
@@ -160,8 +168,86 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
     await _refresh();
   }
 
-  Future<void> _addLogEntry() async {
-    final saved = await Navigator.of(context).push<bool>(
+  /// Asks for the printer's Moonraker address, then syncs once so the user
+  /// immediately sees the connection worked.
+  Future<void> _connectPrinter() async {
+    final printer = _printer!;
+    final connection = await showDialog<_Connection>(
+      context: context,
+      builder: (_) => _ConnectDialog(
+        initialAddress: printer.moonrakerUrl,
+        initialApiKey: printer.moonrakerApiKey,
+      ),
+    );
+    if (connection == null || !mounted) return;
+
+    await _printers.setMoonrakerConnection(
+      printer.id!,
+      url: connection.url,
+      apiKey: connection.apiKey,
+    );
+    await _load();
+    if (!mounted) return;
+    await _syncNow();
+  }
+
+  Future<void> _syncNow() async {
+    final printer = _printer;
+    if (printer == null || _syncing) return;
+    setState(() => _syncing = true);
+    try {
+      final outcome = await _sync.sync(printer);
+      await _load();
+      if (!mounted) return;
+      showSnack(
+        context,
+        outcome.newJobs == 0
+            ? 'Up to date · ${outcome.jobCount} prints on record'
+            : 'Synced · ${outcome.summary}',
+      );
+    } on MoonrakerException catch (error) {
+      if (!mounted) return;
+      showSnack(context, error.message);
+    } catch (error) {
+      if (!mounted) return;
+      showSnack(context, 'Could not sync: $error');
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _disconnectPrinter() async {
+    final printer = _printer!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Disconnect from Moonraker?'),
+        content: Text(
+          '"${printer.name}" stays in your workshop with its maintenance '
+          'history. The print jobs mirrored from it are removed, and the '
+          'print-hours total stays where it is.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Disconnect'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    await _sync.disconnect(printer);
+    await _load();
+    if (!mounted) return;
+    showSnack(context, 'Disconnected from ${printer.name}');
+  }
+
+  Future<void> _addLogEntry() async {    final saved = await Navigator.of(context).push<bool>(
       pushPage(
         (_) => AddLogEntryScreen(initialPrinter: _printer),
         maxWidth: 760,
@@ -538,6 +624,7 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
 
     final schedule = _buildScheduleTab(printer);
     final history = _buildHistoryTab(printer);
+    final prints = _buildPrintsTab(printer);
 
     // The sidebar pane spends its height on the list: the header above it
     // already carries the printer's numbers *and* the switch between panes, so
@@ -545,12 +632,12 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
     if (compact) {
       return IndexedStack(
         index: _pane,
-        children: <Widget>[schedule, history],
+        children: <Widget>[schedule, history, prints],
       );
     }
 
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Column(
         children: [
           _HeaderCard(
@@ -564,11 +651,12 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
             tabs: <Widget>[
               Tab(text: 'Schedule'),
               Tab(text: 'History'),
+              Tab(text: 'Prints'),
             ],
           ),
           Expanded(
             child: TabBarView(
-              children: <Widget>[schedule, history],
+              children: <Widget>[schedule, history, prints],
             ),
           ),
         ],
@@ -625,6 +713,7 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
                 ),
                 const SizedBox(width: 12),
                 MacSegmentedControl<int>(
+                  showIcons: false,
                   segments: const <MacSegment<int>>[
                     MacSegment<int>(
                       value: 0,
@@ -635,6 +724,11 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
                       value: 1,
                       label: 'History',
                       icon: Icons.history,
+                    ),
+                    MacSegment<int>(
+                      value: 2,
+                      label: 'Prints',
+                      icon: Icons.print_outlined,
                     ),
                   ],
                   value: _pane,
@@ -869,6 +963,47 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
     if (entry.cost != null) lines.add('Cost: ${formatMoney(entry.cost!)}');
     if (entry.notes != null) lines.add(entry.notes!);
     return lines.join('\n');
+  }
+
+  Widget _buildPrintsTab(Printer printer) {
+    final connected = (printer.moonrakerUrl ?? '').trim().isNotEmpty;
+    final header = _SyncBar(
+      printer: printer,
+      syncing: _syncing,
+      onConnect: _connectPrinter,
+      onSync: _syncNow,
+      onDisconnect: connected ? _disconnectPrinter : null,
+    );
+
+    if (_prints.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        children: <Widget>[
+          header,
+          const SizedBox(height: 8),
+          EmptyState(
+            icon: connected ? Icons.print_outlined : Icons.lan_outlined,
+            title: connected ? 'No prints yet' : 'Not connected',
+            message: connected
+                ? 'Print a job and sync again — the printer reports what it has '
+                    'finished, and its total print time moves the odometer.'
+                : 'Connect this printer to Moonraker to pull its print hours and '
+                    'recent jobs automatically. Works with Klipper machines such '
+                    'as the Creality K2.',
+          ),
+        ],
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+      itemCount: _prints.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        if (index == 0) return header;
+        return _PrintJobCard(job: _prints[index - 1]);
+      },
+    );
   }
 }
 
@@ -1550,6 +1685,376 @@ class _ScheduleDialogState extends State<_ScheduleDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(onPressed: _submit, child: const Text('Save')),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Moonraker
+// ---------------------------------------------------------------------------
+
+/// The strip above the print list: the connection, when it last ran, and the
+/// two actions that matter (sync now, disconnect).
+class _SyncBar extends StatelessWidget {
+  const _SyncBar({
+    required this.printer,
+    required this.syncing,
+    required this.onConnect,
+    required this.onSync,
+    this.onDisconnect,
+  });
+
+  final Printer printer;
+  final bool syncing;
+  final VoidCallback onConnect;
+  final VoidCallback onSync;
+  final VoidCallback? onDisconnect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final url = (printer.moonrakerUrl ?? '').trim();
+
+    if (url.isEmpty) {
+      return Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          child: Row(
+            children: <Widget>[
+              Icon(Icons.lan_outlined, color: theme.colorScheme.primary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Connect to Moonraker',
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    Text(
+                      'Pull print hours and recent jobs from a Klipper printer.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(onPressed: onConnect, child: const Text('Connect')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final host = Uri.tryParse(url)?.host ?? url;
+    final last = printer.lastSyncedAt;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
+        child: Row(
+          children: <Widget>[
+            Icon(Icons.lan, color: theme.colorScheme.primary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(host, style: theme.textTheme.titleSmall),
+                  Text(
+                    last == null
+                        ? 'Not synced yet'
+                        : 'Synced ${formatDateTime(last)}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (syncing)
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              )
+            else
+              TextButton(onPressed: onSync, child: const Text('Sync now')),
+            if (onDisconnect != null)
+              PopupMenuButton<String>(
+                tooltip: 'Printer connection',
+                onSelected: (value) {
+                  if (value == 'connect') onConnect();
+                  if (value == 'disconnect') onDisconnect!();
+                },
+                itemBuilder: (context) => <PopupMenuEntry<String>>[
+                  const PopupMenuItem<String>(
+                    value: 'connect',
+                    child: Text('Change address'),
+                  ),
+                  const PopupMenuItem<String>(
+                    value: 'disconnect',
+                    child: Text('Disconnect'),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PrintJobCard extends StatelessWidget {
+  const _PrintJobCard({required this.job});
+
+  final PrintJob job;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final status = job.status.toLowerCase();
+
+    final IconData icon;
+    Color? color;
+    if (status == 'completed') {
+      icon = Icons.check_circle_outline;
+      color = theme.colorScheme.primary;
+    } else if (status == 'cancelled') {
+      icon = Icons.cancel_outlined;
+      color = theme.colorScheme.error;
+    } else if (status == 'error') {
+      icon = Icons.error_outline;
+      color = theme.colorScheme.error;
+    } else {
+      icon = Icons.print_outlined;
+      color = theme.colorScheme.onSurfaceVariant;
+    }
+
+    final when = job.endedAt ?? job.startedAt;
+    final filament = formatFilament(job.filamentUsed);
+    final details = <String>[
+      if (when != null) formatDateTime(when),
+      formatPrintDuration(job.printDuration),
+      if (filament.isNotEmpty) filament,
+    ].join('  ·  ');
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        leading: Icon(icon, color: color),
+        title: Text(
+          job.displayName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text(details),
+        trailing: status == 'completed'
+            ? null
+            : Text(
+                job.status,
+                style: theme.textTheme.labelSmall?.copyWith(color: color),
+              ),
+      ),
+    );
+  }
+}
+
+/// What the connect sheet hands back: the address that answered, and the key
+/// to keep using with it.
+class _Connection {
+  const _Connection({required this.url, this.apiKey});
+
+  final String url;
+  final String? apiKey;
+}
+
+/// Asks for the printer's address and proves it works before saving it.
+class _ConnectDialog extends StatefulWidget {
+  const _ConnectDialog({this.initialAddress, this.initialApiKey});
+
+  final String? initialAddress;
+  final String? initialApiKey;
+
+  @override
+  State<_ConnectDialog> createState() => _ConnectDialogState();
+}
+
+class _ConnectDialogState extends State<_ConnectDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _address;
+  late final TextEditingController _apiKey;
+
+  bool _busy = false;
+  String? _error;
+  String? _resolved;
+  String? _summary;
+
+  @override
+  void initState() {
+    super.initState();
+    _address = TextEditingController(text: widget.initialAddress ?? '');
+    _apiKey = TextEditingController(text: widget.initialApiKey ?? '');
+  }
+
+  @override
+  void dispose() {
+    _address.dispose();
+    _apiKey.dispose();
+    super.dispose();
+  }
+
+  Future<void> _test() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _summary = null;
+      _resolved = null;
+    });
+    try {
+      final key = _apiKey.text.trim();
+      final client = await MoonrakerClient.connect(
+        _address.text.trim(),
+        apiKey: key.isEmpty ? null : key,
+      );
+      final info = await client.info();
+      final printer = await client.printerInfo();
+      if (!mounted) return;
+      setState(() {
+        _resolved = client.base.toString();
+        _summary = '${printer.hostname}  ·  Klipper ${printer.klipperVersion}  ·  '
+            '${info.ready ? 'ready' : info.klippyState}';
+      });
+    } on MoonrakerException catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.message);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not reach the printer ($error).');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _changed() {
+    if (_resolved != null || _error != null) {
+      setState(() {
+        _resolved = null;
+        _error = null;
+        _summary = null;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('Connect to Moonraker'),
+      content: SizedBox(
+        width: 380,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              TextFormField(
+                controller: _address,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Printer address',
+                  hintText: 'e.g. 192.168.1.50',
+                  helperText:
+                      'Its IP address, or the Fluidd address. Port 7125 is '
+                      'tried first, then 4408.',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (_) => _changed(),
+                validator: (value) {
+                  final text = value?.trim() ?? '';
+                  if (text.isEmpty) return 'Enter the printer address';
+                  if (MoonrakerClient.addressCandidates(text).isEmpty) {
+                    return 'Try something like 192.168.1.50';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _apiKey,
+                decoration: const InputDecoration(
+                  labelText: 'API key (optional)',
+                  helperText:
+                      'Only if Moonraker asks for one — leave empty on a normal '
+                      'home network.',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (_) => _changed(),
+              ),
+              const SizedBox(height: 12),
+              if (_summary != null)
+                Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.check_circle_outline,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(_summary!, style: theme.textTheme.bodySmall),
+                    ),
+                  ],
+                ),
+              if (_error != null)
+                Text(
+                  _error!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: _busy ? null : _test,
+          child: _busy
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Test connection'),
+        ),
+        FilledButton(
+          onPressed: _resolved == null
+              ? null
+              : () {
+                  final key = _apiKey.text.trim();
+                  Navigator.of(context).pop(
+                    _Connection(
+                      url: _resolved!,
+                      apiKey: key.isEmpty ? null : key,
+                    ),
+                  );
+                },
+          child: const Text('Save'),
+        ),
       ],
     );
   }

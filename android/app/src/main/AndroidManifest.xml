@@ -7,15 +7,16 @@
          optimisation. Without it the system can delay or drop the scheduled
          digest while the app is in the background. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
-    <!-- The updater asks GitHub for the latest release and downloads its APK;
-         nothing else uses the network. -->
+    <!-- The updater asks GitHub for the latest release and downloads its APK,
+         and printer sync talks to Moonraker on the local network. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Lets the downloaded APK be handed to Android's package installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application
         android:label="PrintTender"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"

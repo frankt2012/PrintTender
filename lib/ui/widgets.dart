@@ -51,6 +51,28 @@ String formatHours(double value) {
 
 String formatDate(DateTime date) => DateFormat.yMMMd().format(date);
 
+String formatDateTime(DateTime date) =>
+    DateFormat.yMMMd().add_jm().format(date);
+
+/// "4 h 57 m", "12 m", or "< 1 m" for a print's duration.
+String formatPrintDuration(double seconds) {
+  if (seconds <= 0) return 'No print time';
+  final totalMinutes = seconds ~/ 60;
+  if (totalMinutes < 1) return '< 1 m';
+  final hours = totalMinutes ~/ 60;
+  final minutes = totalMinutes % 60;
+  if (hours == 0) return '$minutes m';
+  if (minutes == 0) return '$hours h';
+  return '$hours h $minutes m';
+}
+
+/// "111 m" of filament, rounded the way a slicer shows it.
+String formatFilament(double millimetres) {
+  if (millimetres <= 0) return '';
+  final metres = millimetres / 1000;
+  return metres >= 10 ? '${metres.toStringAsFixed(0)} m' : '${metres.toStringAsFixed(1)} m';
+}
+
 String formatMoney(double value) => NumberFormat.simpleCurrency().format(value);
 
 void showSnack(BuildContext context, String message) {

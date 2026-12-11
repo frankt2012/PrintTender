@@ -219,8 +219,7 @@ void main() {
     expect(stored[1].totalPrintHours, 4);
   });
 
-  test('a format-1 backup grows one nozzle per printer', () async {
-    final printerId = await printers.insert(
+  test('a format-1 backup grows one nozzle per printer', () async {    final printerId = await printers.insert(
       Printer(
         name: 'Legacy',
         nozzleType: 'Brass',
@@ -241,5 +240,71 @@ void main() {
     expect(stored.single.nozzleSize, '0.4 mm');
     expect(stored.single.nozzleType, 'Brass');
     expect(stored.single.totalPrintHours, 30);
+  });
+
+  test('print jobs and the Moonraker link survive a round trip', () async {
+    final printerId = await printers.insert(Printer(
+      name: 'K2 Plus',
+      moonrakerUrl: 'http://192.168.1.243:7125',
+      moonrakerApiKey: 'k2-secret',
+      lastSyncedAt: DateTime(2026, 11, 16, 12, 30),
+      createdAt: DateTime(2026, 1, 1),
+    ));
+    final jobRepo = PrintJobRepository();
+    await jobRepo.upsertAll(printerId, <PrintJob>[
+      PrintJob(
+        printerId: printerId,
+        jobId: '000000',
+        filename: 'lowes/tote_plate_1.gcode',
+        status: 'completed',
+        startedAt: DateTime(2026, 11, 12, 9),
+        endedAt: DateTime(2026, 11, 12, 13, 15),
+        printDuration: 32188.6,
+        totalDuration: 58800,
+        filamentUsed: 111128.4,
+        syncedAt: DateTime(2026, 11, 16, 12, 30),
+      ),
+    ]);
+
+    final roundTripped = backup.decode(
+      backup.encode(await backup.snapshot()),
+    );
+    await backup.restore(roundTripped);
+
+    final restoredPrinter = (await printers.byId(printerId))!;
+    expect(restoredPrinter.moonrakerUrl, 'http://192.168.1.243:7125');
+    expect(restoredPrinter.moonrakerApiKey, 'k2-secret');
+    expect(restoredPrinter.lastSyncedAt, DateTime(2026, 11, 16, 12, 30));
+
+    final jobs = await jobRepo.forPrinter(printerId);
+    expect(jobs, hasLength(1));
+    expect(jobs.single.jobId, '000000');
+    expect(jobs.single.filename, 'lowes/tote_plate_1.gcode');
+    expect(jobs.single.printDuration, closeTo(32188.6, 0.01));
+    expect(jobs.single.endedAt, DateTime(2026, 11, 12, 13, 15));
+  });
+
+  test('a format-2 backup restores without print jobs', () async {
+    final printerId = await printers.insert(
+      Printer(name: 'No sync', createdAt: DateTime(2026, 1, 1)),
+    );
+    await PrintJobRepository().upsertAll(printerId, <PrintJob>[
+      PrintJob(
+        printerId: printerId,
+        jobId: 'later',
+        filename: 'x.gcode',
+        status: 'completed',
+        syncedAt: DateTime(2026, 11, 16),
+      ),
+    ]);
+
+    final snapshot = await backup.snapshot();
+    snapshot['format'] = 2;
+    snapshot.remove('print_jobs');
+
+    await backup.restore(backup.decode(backup.encode(snapshot)));
+
+    expect(await PrintJobRepository().forPrinter(printerId), isEmpty);
+    expect((await printers.byId(printerId))!.name, 'No sync');
   });
 }

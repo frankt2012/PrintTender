@@ -173,6 +173,11 @@ class _EditPrinterScreenState extends State<EditPrinterScreen> {
       buildPlate: _buildPlate,
       notes: _notes.text.trim(),
       archived: existing?.archived ?? false,
+      // The Moonraker link is managed from the printer's Prints tab, not here;
+      // saving the form must not drop it.
+      moonrakerUrl: existing?.moonrakerUrl,
+      moonrakerApiKey: existing?.moonrakerApiKey,
+      lastSyncedAt: existing?.lastSyncedAt,
       createdAt: existing?.createdAt ?? DateTime.now(),
     );
 

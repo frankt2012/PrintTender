@@ -10,6 +10,7 @@ import '../../services/battery_optimization.dart';
 import '../../services/device_settings.dart';
 import '../../services/due_status.dart';
 import '../../services/notifications.dart';
+import '../../services/printer_sync.dart';
 import '../../services/updater.dart';
 import '../mac_controls.dart';
 import '../mac_sidebar.dart';
@@ -87,6 +88,19 @@ class _DashboardScreenState extends State<DashboardScreen>
     _loadDeviceSettings();
     _loadBatteryState();
     _load();
+    // Quietly pull printer figures once per launch, then redraw with them.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncPrinters());
+  }
+
+  /// The launch sync. A printer that is off, on another network, or slow is
+  /// logged and ignored: maintenance tracking must work without it.
+  Future<void> _syncPrinters() async {
+    try {
+      final synced = await PrinterSyncService().syncOnLaunch();
+      if (synced > 0 && mounted) await _load();
+    } catch (error) {
+      debugPrint('Moonraker: launch sync skipped ($error)');
+    }
   }
 
   @override

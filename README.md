@@ -3,7 +3,8 @@
 A local-first maintenance tracker for 3D printers. Runs as a **native macOS desktop
 app** and an **Android app** from a single Flutter codebase. All data lives in a
 SQLite database on the device — no account, no server, and it works fully offline.
-The only network use is an optional update check, which can be turned off.
+The only network use is an optional update check and, if you connect a printer,
+read-only requests to that printer on your own network. Both can be left alone.
 
 ## Download
 
@@ -64,10 +65,14 @@ does not recognise.
   essentials are ticked as defaults.
 - **Per-printer schedules** — assign any library task to a printer and give it a
   trigger of *every N print hours*, *every N months*, or both.
+- **Printer sync (Moonraker)** — connect a Klipper printer on the same network and
+  PrintTender reads its total print time and recent jobs: the odometer moves
+  forward to match, and the last fifty prints are listed with their duration and
+  filament. Syncs when the app opens and on demand. See
+  [Printer sync](#printer-sync).
 - **Snooze** — push a single schedule back a day, three days, a week or a month
   without touching its interval. A snoozed job leaves the dashboard and the
-  digest alone until the date passes, but stays in the printer's schedule with a
-  Snoozed badge and its date, so it can be cleared from there.
+  digest alone until the date passes.
 - **Reminders** — every schedule is graded **OK → Due soon (85% consumed) →
   Overdue**, and the dashboard surfaces everything that needs attention across the
   whole workshop, most urgent first. A local notification summarises the same list
@@ -187,7 +192,11 @@ storeFile=/Users/you/keystores/printtender-release.jks
 
 Back the keystore up somewhere safe. Without it you cannot sign an update that
 installs over copies already out there — Android refuses an upgrade whose signature
-changed. Continuous integration reads the same values from the
+changed. That fallback is silent: `apksigner verify --print-certs` is worth running
+on anything handed to a phone, especially a build from a fresh clone or a git
+worktree, which does not carry `android/key.properties`.
+
+Continuous integration reads the same values from the
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
 `ANDROID_KEY_PASSWORD` repository secrets.
 
@@ -294,11 +303,42 @@ gh release create v1.0.1 --title "PrintTender 1.0.1" PrintTender-1.0.1.dmg \
   build/app/outputs/flutter-apk/app-release.apk
 ```
 
+## Printer sync
+
+PrintTender can read from a printer that runs Moonraker (Klipper), such as the
+Creality K2 Plus, so the odometer and the recent job list look after themselves.
+
+1. Open a printer → **Prints** → **Connect**, and type its address
+   (`192.168.1.50`, or the Fluidd URL). Port 7125 is tried first, then 4408, where
+   Fluidd's nginx proxies Moonraker. **Test connection** shows the hostname and
+   Klipper version before anything is saved. If Moonraker asks for a login
+   (`force_logins`, or this device is outside its `trusted_clients`), paste its
+   API key into the optional field; it is sent as `X-Api-Key` and never put in the
+   URL.
+2. Once connected it syncs whenever the app opens and whenever you press
+   **Sync now**. A printer that is off, asleep or on another network is skipped
+   quietly; nothing waits on it.
+3. The odometer follows Moonraker's `total_print_time`, but only upwards. That
+   total is the sum of the jobs the printer still remembers — clearing its history
+   would otherwise make the machine look younger than it is.
+4. The Prints tab lists the fifty most recent jobs with duration and filament, and
+   keeps them across restarts. **Disconnect** removes the mirrored jobs and the
+   link; maintenance history and the odometer stay.
+
+Only read-only endpoints are used: `/server/info`, `/server/history/totals`,
+`/server/history/list` and `/printer/info`. Nothing is sent to the printer.
+
+A printer whose Moonraker is behind a login answers HTTP 401: PrintTender says
+which of the two things is wrong — no key yet, or a key the printer refused —
+rather than reporting a generic failure. The key is stored in the database like
+any other setting, which means it also travels in an exported backup; keep that
+file somewhere you would keep a password.
+
 ## Tests
 
 ```bash
 flutter analyze     # static analysis, currently clean
-flutter test        # 123 tests, all passing
+flutter test        # 151 tests, all passing
 ```
 
 Coverage:
@@ -319,17 +359,31 @@ Coverage:
   single nozzle its old columns described.
 - `test/backup_test.dart` — snapshot / encode / decode / restore, including
   replacing a non-empty database, refusing foreign files, rejecting documents
-  from a newer format version, nozzle round trips, and a format-1 backup growing
-  one nozzle per printer.
+  from a newer format version, nozzle round trips, a format-1 backup growing
+  one nozzle per printer, print jobs surviving a round trip, and a format-2
+  backup restoring without them.
+- `test/moonraker_test.dart` — the address parser (bare host, explicit port,
+  https, sub-path, nonsense) and the client against a loopback Moonraker:
+  `server/info`, `printer/info`, totals as hours, epoch timestamps on history
+  rows, an `X-Api-Key` being sent and a 401 explained as a missing or refused
+  key, and HTTP / connection failures turning into readable exceptions.
+- `test/printer_sync_test.dart` — a full sync against a fake printer: jobs stored,
+  the odometer raised from 5 h to 13.9 h but never lowered from 500 h, a second
+  sync updating instead of duplicating, the answering address and timestamp
+  remembered, a stored API key sent on every request, a printer without an
+  address refused before any request, a failed sync changing nothing, a key-less
+  attempt against a protected printer reported as such, and disconnect keeping
+  the odometer while dropping the mirror and the key.
+- `test/prints_tab_test.dart` — the Prints tab: an unconnected printer offers
+  Moonraker, and a connected one shows its host, Sync now, and each job's name,
+  duration and filament.
 - `test/app_flow_test.dart` — drives the actual UI at phone dimensions through
   adding a printer, assigning a task, seeing it flagged, and logging maintenance
   from the dashboard to clear it. Also covers the nozzle/build-plate setup fields,
   starting a printer with the eight essentials already scheduled, hiding the
   print-hours field on calendar-scheduled tasks, the dashboard odometer action, the
   prefilled reading on an hour-scheduled task, a nozzle job moving only that
-  nozzle's hours, adding a second nozzle and getting it back after saving,
-  scheduling a task onto a nozzle, snoozing a task off the dashboard and clearing
-  it, a one-off job logged against a nozzle, and export writing a real backup.
+  nozzle's hours, and export writing a real backup.
 - `test/reminder_test.dart` — the morning digest: no notification at all when
   nothing needs attention, how an overdue / due-soon / never-done schedule reads as
   a line of text, the cap that turns a long list into a count, and the equality
@@ -624,8 +678,8 @@ When a newer release exists, the app shows what is new and offers to update:
   Applications and reopening it.
 
 The check is a single unauthenticated request to `api.github.com` for the latest
-release. Nothing else leaves the device, and with the switch off there is no
-network traffic at all.
+release. With the switch off there is no traffic to it. The only other traffic is
+to a printer you connect yourself — see [Printer sync](#printer-sync).
 
 ## Notes
 
@@ -639,7 +693,11 @@ network traffic at all.
   already attached to them keep working) and then inserts whatever the full library
   adds. A task you had deleted comes back as a fresh, unscheduled entry. Going from
   v2 adds nozzles: each existing printer gets one carrying the type, size and hours
-  its own columns held, and its schedules keep pointing at the machine.
+  its own columns held, and its schedules keep pointing at the machine. Going from
+  v3 adds the optional Moonraker link and the print jobs mirrored from it.
+- **Printer sync is read-only and one-way.** PrintTender never writes to the
+  printer, never sends gcode and never touches the job queue; it asks for the
+  history totals and the job list and stores a copy.
 - **Backups export, they do not sync.** The file is a plain JSON snapshot with row
   ids preserved, so foreign keys survive a restore. Importing *replaces everything*
   on the device after a confirmation prompt.
@@ -651,8 +709,9 @@ network traffic at all.
 - **Backups on desktop** go through an ordinary save panel, so the file lands where
   you choose. There is no save panel on Android, so the export goes out through the
   system share sheet instead ("Save to Files", Drive, email, …).
-- **No sync.** Each device keeps its own database by design. Point both at a shared
-  cloud database later if you want them in step.
+- **No cloud sync.** Each device keeps its own database by design. The optional
+  Moonraker link only reads from a printer; it never writes to it or shares
+  anything between devices.
 - The maintenance library and the months-based intervals were inspired by
   [frankt2012/3d-printer-maintenance-log](https://github.com/frankt2012/3d-printer-maintenance-log)
   (MIT licensed).

@@ -1,3 +1,5 @@
+import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
+
 import 'database.dart';
 import 'models.dart';
 
@@ -56,6 +58,47 @@ class PrinterRepository {
     await db.update(
       'printers',
       <String, Object?>{'total_print_hours': hours},
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+  }
+
+  /// Stores the address a sync actually succeeded against, which is how a
+  /// printer found on Fluidd's 4408 ends up remembered there.
+  Future<void> setMoonrakerUrl(int id, String? url) async {
+    final db = await _store.database;
+    await db.update(
+      'printers',
+      <String, Object?>{'moonraker_url': url},
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+  }
+
+  /// The address and key belong together: changing one always says what the
+  /// other is, so a half-updated connection cannot be left behind.
+  Future<void> setMoonrakerConnection(
+    int id, {
+    required String? url,
+    required String? apiKey,
+  }) async {
+    final db = await _store.database;
+    await db.update(
+      'printers',
+      <String, Object?>{
+        'moonraker_url': url,
+        'moonraker_api_key': apiKey,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+  }
+
+  Future<void> setLastSyncedAt(int id, DateTime? at) async {
+    final db = await _store.database;
+    await db.update(
+      'printers',
+      <String, Object?>{'last_synced_at': at?.toIso8601String()},
       where: 'id = ?',
       whereArgs: <Object?>[id],
     );
@@ -363,5 +406,70 @@ class LogRepository {
       printerId == null ? null : <Object?>[printerId],
     );
     return (rows.first['total'] as num?)?.toDouble() ?? 0;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Print jobs — the printer's own history, mirrored locally
+// ---------------------------------------------------------------------------
+
+class PrintJobRepository {
+  final AppDatabase _store = AppDatabase.instance;
+
+  Future<List<PrintJob>> forPrinter(int printerId, {int limit = 100}) async {
+    final db = await _store.database;
+    final rows = await db.query(
+      'print_jobs',
+      where: 'printer_id = ?',
+      whereArgs: <Object?>[printerId],
+      orderBy: 'ended_at DESC, print_jobs.rowid DESC',
+      limit: limit,
+    );
+    return rows.map(PrintJob.fromMap).toList();
+  }
+
+  Future<int> countForPrinter(int printerId) async {
+    final db = await _store.database;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM print_jobs WHERE printer_id = ?',
+      <Object?>[printerId],
+    );
+    return (rows.first['n'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Writes what the printer reported, keyed on its own job id so repeated
+  /// syncs update rather than duplicate. Returns how many were new.
+  Future<int> upsertAll(int printerId, List<PrintJob> jobs) async {
+    if (jobs.isEmpty) return 0;
+    final db = await _store.database;
+    final known = (await db.query(
+      'print_jobs',
+      columns: <String>['job_id'],
+      where: 'printer_id = ?',
+      whereArgs: <Object?>[printerId],
+    ))
+        .map((row) => row['job_id'] as String)
+        .toSet();
+
+    final batch = db.batch();
+    for (final job in jobs) {
+      batch.insert(
+        'print_jobs',
+        job.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    await batch.commit(noResult: true);
+
+    return jobs.where((job) => !known.contains(job.jobId)).length;
+  }
+
+  Future<void> clearForPrinter(int printerId) async {
+    final db = await _store.database;
+    await db.delete(
+      'print_jobs',
+      where: 'printer_id = ?',
+      whereArgs: <Object?>[printerId],
+    );
   }
 }

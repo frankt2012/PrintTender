@@ -243,6 +243,16 @@ void main() {
     expect(nozzles.single.totalPrintHours, printer.totalPrintHours);
   });
 
+  test('an upgraded printer is simply not connected to Moonraker', () async {
+    await openUpgraded(withPrinter: true);
+
+    final printer = (await PrinterRepository().all()).single;
+    expect(printer.moonrakerUrl, isNull);
+    expect(printer.moonrakerApiKey, isNull);
+    expect(printer.lastSyncedAt, isNull);
+    expect(await PrintJobRepository().forPrinter(printer.id!), isEmpty);
+  });
+
   test('an install where the seeds were deleted still gets the library',
       () async {
     await openUpgraded(legacySeedNames: const <String>[]);

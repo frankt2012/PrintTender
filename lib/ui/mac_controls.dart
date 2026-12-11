@@ -89,11 +89,15 @@ class MacSegmentedControl<T> extends StatelessWidget {
     required this.segments,
     required this.value,
     required this.onChanged,
+    this.showIcons = true,
   });
 
   final List<MacSegment<T>> segments;
   final T value;
   final ValueChanged<T> onChanged;
+
+  /// Icons cost about 19px per segment, which a dense toolbar cannot spare.
+  final bool showIcons;
 
   @override
   Widget build(BuildContext context) {
@@ -113,6 +117,7 @@ class MacSegmentedControl<T> extends StatelessWidget {
           for (final segment in segments)
             _SegmentButton<T>(
               segment: segment,
+              showIcon: showIcons,
               selected: segment.value == value,
               selectedColor: dark ? const Color(0xFF515154) : Colors.white,
               onSelected: () => onChanged(segment.value),
@@ -129,9 +134,11 @@ class _SegmentButton<T> extends StatefulWidget {
     required this.selected,
     required this.selectedColor,
     required this.onSelected,
+    this.showIcon = true,
   });
 
   final MacSegment<T> segment;
+  final bool showIcon;
   final bool selected;
   final Color selectedColor;
   final VoidCallback onSelected;
@@ -179,7 +186,7 @@ class _SegmentButtonState<T> extends State<_SegmentButton<T>> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              if (widget.segment.icon != null) ...<Widget>[
+              if (widget.showIcon && widget.segment.icon != null) ...<Widget>[
                 Icon(widget.segment.icon, size: 14, color: foreground),
                 const SizedBox(width: 5),
               ],

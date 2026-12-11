@@ -18,7 +18,7 @@ class AppDatabase {
 
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _schemaVersion = 3;
+  static const int _schemaVersion = 4;
 
   Database? _db;
 
@@ -106,6 +106,9 @@ class AppDatabase {
         build_plate       TEXT,
         notes             TEXT,
         archived          INTEGER NOT NULL DEFAULT 0,
+        moonraker_url     TEXT,
+        moonraker_api_key TEXT,
+        last_synced_at    TEXT,
         created_at        TEXT    NOT NULL
       )
     ''');
@@ -169,6 +172,23 @@ class AppDatabase {
       )
     ''');
 
+    await db.execute('''
+      CREATE TABLE print_jobs (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        printer_id     INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+        job_id         TEXT    NOT NULL,
+        filename       TEXT    NOT NULL,
+        status         TEXT    NOT NULL,
+        started_at     TEXT,
+        ended_at       TEXT,
+        print_duration REAL    NOT NULL DEFAULT 0,
+        total_duration REAL    NOT NULL DEFAULT 0,
+        filament_used  REAL    NOT NULL DEFAULT 0,
+        synced_at      TEXT    NOT NULL,
+        UNIQUE(printer_id, job_id)
+      )
+    ''');
+
     await db.execute(
       'CREATE INDEX idx_printer_tasks_printer ON printer_tasks(printer_id)',
     );
@@ -177,6 +197,9 @@ class AppDatabase {
     );
     await db.execute(
       'CREATE INDEX idx_nozzles_printer ON nozzles(printer_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_print_jobs_printer ON print_jobs(printer_id)',
     );
 
     await _seedTaskDefinitions(db);
@@ -217,6 +240,7 @@ class AppDatabase {
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) await _upgradeToV2(db);
     if (oldVersion < 3) await _upgradeToV3(db);
+    if (oldVersion < 4) await _upgradeToV4(db);
   }
 
   /// v2 adds months-based intervals, grouped library entries, and the printer's
@@ -301,5 +325,31 @@ class AppDatabase {
         'total_print_hours': printer['total_print_hours'] ?? 0,
       });
     }
+  }
+
+  /// v4 adds the optional Moonraker connection and the print jobs it reports.
+  Future<void> _upgradeToV4(Database db) async {
+    await db.execute('ALTER TABLE printers ADD COLUMN moonraker_url TEXT');
+    await db.execute('ALTER TABLE printers ADD COLUMN moonraker_api_key TEXT');
+    await db.execute('ALTER TABLE printers ADD COLUMN last_synced_at TEXT');
+    await db.execute('''
+      CREATE TABLE print_jobs (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        printer_id     INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+        job_id         TEXT    NOT NULL,
+        filename       TEXT    NOT NULL,
+        status         TEXT    NOT NULL,
+        started_at     TEXT,
+        ended_at       TEXT,
+        print_duration REAL    NOT NULL DEFAULT 0,
+        total_duration REAL    NOT NULL DEFAULT 0,
+        filament_used  REAL    NOT NULL DEFAULT 0,
+        synced_at      TEXT    NOT NULL,
+        UNIQUE(printer_id, job_id)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX idx_print_jobs_printer ON print_jobs(printer_id)',
+    );
   }
 }

@@ -30,6 +30,18 @@ class Printer {
   final String? buildPlate;
   final String? notes;
   final bool archived;
+
+  /// Moonraker's base URL, e.g. `http://192.168.1.243:7125`. Null until the
+  /// printer has been connected.
+  final String? moonrakerUrl;
+
+  /// Only needed when Moonraker asks for one (`force_logins`, or a client
+  /// outside its trusted range). Sent as `X-Api-Key`, never in the URL.
+  final String? moonrakerApiKey;
+
+  /// When a sync last succeeded for this printer.
+  final DateTime? lastSyncedAt;
+
   final DateTime createdAt;
 
   const Printer({
@@ -45,6 +57,9 @@ class Printer {
     this.buildPlate,
     this.notes,
     this.archived = false,
+    this.moonrakerUrl,
+    this.moonrakerApiKey,
+    this.lastSyncedAt,
     required this.createdAt,
   });
 
@@ -74,6 +89,12 @@ class Printer {
     String? buildPlate,
     String? notes,
     bool? archived,
+    String? moonrakerUrl,
+    bool clearMoonrakerUrl = false,
+    String? moonrakerApiKey,
+    bool clearMoonrakerApiKey = false,
+    DateTime? lastSyncedAt,
+    bool clearLastSyncedAt = false,
     DateTime? createdAt,
   }) {
     return Printer(
@@ -89,6 +110,13 @@ class Printer {
       buildPlate: buildPlate ?? this.buildPlate,
       notes: notes ?? this.notes,
       archived: archived ?? this.archived,
+      moonrakerUrl:
+          clearMoonrakerUrl ? null : (moonrakerUrl ?? this.moonrakerUrl),
+      moonrakerApiKey: clearMoonrakerApiKey
+          ? null
+          : (moonrakerApiKey ?? this.moonrakerApiKey),
+      lastSyncedAt:
+          clearLastSyncedAt ? null : (lastSyncedAt ?? this.lastSyncedAt),
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -106,6 +134,9 @@ class Printer {
         'build_plate': _trimOrNull(buildPlate),
         'notes': _trimOrNull(notes),
         'archived': archived ? 1 : 0,
+        'moonraker_url': _trimOrNull(moonrakerUrl),
+        'moonraker_api_key': _trimOrNull(moonrakerApiKey),
+        'last_synced_at': lastSyncedAt?.toIso8601String(),
         'created_at': createdAt.toIso8601String(),
       };
 
@@ -122,6 +153,9 @@ class Printer {
         buildPlate: map['build_plate'] as String?,
         notes: map['notes'] as String?,
         archived: ((map['archived'] as num?)?.toInt() ?? 0) == 1,
+        moonrakerUrl: map['moonraker_url'] as String?,
+        moonrakerApiKey: map['moonraker_api_key'] as String?,
+        lastSyncedAt: _parseDate(map['last_synced_at']),
         createdAt: _parseDate(map['created_at']) ?? DateTime.now(),
       );
 }
@@ -461,5 +495,80 @@ class LogEntry {
         cost: (map['cost'] as num?)?.toDouble(),
         notes: map['notes'] as String?,
         createdAt: _parseDate(map['created_at']) ?? DateTime.now(),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// PrintJob — a job Moonraker's history remembers
+// ---------------------------------------------------------------------------
+
+@immutable
+class PrintJob {
+  final int? id;
+  final int printerId;
+
+  /// Moonraker's own job id, which is what makes a job unique per printer.
+  final String jobId;
+  final String filename;
+  final String status;
+  final DateTime? startedAt;
+  final DateTime? endedAt;
+
+  /// Print time only; [totalDuration] also counts pauses and pre-print work.
+  final double printDuration;
+  final double totalDuration;
+
+  /// Filament in millimetres, as Klipper reports it.
+  final double filamentUsed;
+  final DateTime syncedAt;
+
+  const PrintJob({
+    this.id,
+    required this.printerId,
+    required this.jobId,
+    required this.filename,
+    required this.status,
+    this.startedAt,
+    this.endedAt,
+    this.printDuration = 0,
+    this.totalDuration = 0,
+    this.filamentUsed = 0,
+    required this.syncedAt,
+  });
+
+  /// The last path component, which is what the file was called.
+  String get displayName {
+    final parts = filename.split('/');
+    return parts.isEmpty ? filename : parts.last;
+  }
+
+  bool get isCompleted => status.toLowerCase() == 'completed';
+
+  Map<String, Object?> toMap() => <String, Object?>{
+        if (id != null) 'id': id,
+        'printer_id': printerId,
+        'job_id': jobId,
+        'filename': filename,
+        'status': status,
+        'started_at': startedAt?.toIso8601String(),
+        'ended_at': endedAt?.toIso8601String(),
+        'print_duration': printDuration,
+        'total_duration': totalDuration,
+        'filament_used': filamentUsed,
+        'synced_at': syncedAt.toIso8601String(),
+      };
+
+  factory PrintJob.fromMap(Map<String, Object?> map) => PrintJob(
+        id: (map['id'] as num?)?.toInt(),
+        printerId: (map['printer_id'] as num?)?.toInt() ?? 0,
+        jobId: (map['job_id'] as String?) ?? '',
+        filename: (map['filename'] as String?) ?? '',
+        status: (map['status'] as String?) ?? 'unknown',
+        startedAt: _parseDate(map['started_at']),
+        endedAt: _parseDate(map['ended_at']),
+        printDuration: (map['print_duration'] as num?)?.toDouble() ?? 0,
+        totalDuration: (map['total_duration'] as num?)?.toDouble() ?? 0,
+        filamentUsed: (map['filament_used'] as num?)?.toDouble() ?? 0,
+        syncedAt: _parseDate(map['synced_at']) ?? DateTime.now(),
       );
 }

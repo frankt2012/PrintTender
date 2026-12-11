@@ -7,6 +7,32 @@ All notable changes to PrintTender are documented here. The format follows
 The release workflow takes each GitHub release's body from the matching section
 below, so the entry has to exist before the tag is pushed.
 
+## [1.6.0] - 2026-12-11
+
+### Added
+
+- **Printer sync with Moonraker.** A Klipper printer on the same network — the
+  Creality K2 Plus is the one this was built against — can be connected from its
+  new **Prints** tab. PrintTender reads its total print time and recent jobs,
+  moves the odometer forward to match (never backwards, since Moonraker only
+  counts the jobs it still remembers), and lists the last fifty prints with their
+  duration and filament. It syncs when the app opens and whenever you press
+  **Sync now**; a printer that is off or on another network is skipped silently.
+  Only read-only Moonraker endpoints are used.
+- **An optional Moonraker API key**, for a printer whose Moonraker requires a
+  login (`force_logins`, or a device outside its trusted range). It is sent as
+  `X-Api-Key`, kept out of the URL, and a refusal says whether a key is missing or
+  was rejected.
+- **A Prints tab on every printer**, showing what the printer itself finished, separate
+  from the maintenance History tab.
+
+### Changed
+
+- The printer address is tried on port 7125 first and then on 4408, where Fluidd's
+  nginx also serves Moonraker; whichever answers is remembered.
+- Backups are now format 3 and include the mirrored print jobs and the printer's
+  Moonraker address. Format-1 and format-2 backups still restore.
+
 ## [1.5.0] - 2026-11-27
 
 ### Added
