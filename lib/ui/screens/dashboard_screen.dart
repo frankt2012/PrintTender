@@ -782,6 +782,18 @@ class _DashboardScreenState extends State<DashboardScreen>
               title: const Text('Maintenance tasks'),
               onTap: _openLibrary,
             ),
+            ListTile(
+              leading: const Icon(Icons.inventory_2_outlined),
+              title: const Text('Spare parts'),
+              trailing: _lowStock > 0
+                  ? _SidebarCount(
+                      count: _lowStock,
+                      color: theme.colorScheme.error,
+                      foreground: theme.colorScheme.onError,
+                    )
+                  : null,
+              onTap: _openParts,
+            ),
           ],
         ),
       ),

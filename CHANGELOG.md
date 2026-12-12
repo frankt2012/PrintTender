@@ -7,6 +7,15 @@ All notable changes to PrintTender are documented here. The format follows
 The release workflow takes each GitHub release's body from the matching section
 below, so the entry has to exist before the tag is pushed.
 
+## [1.7.1] - 2026-12-11
+
+### Fixed
+
+- **The spare-parts shelf is reachable from the tablet sidebar.** 1.7.0 added it
+  to the Mac sidebar and the app menu, but the two-pane Android shell listed only
+  the maintenance library, so the shelf was hidden behind the overflow menu. It now
+  sits beside it, with its low-stock count.
+
 ## [1.7.0] - 2026-12-11
 
 ### Added

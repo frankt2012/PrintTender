@@ -346,7 +346,7 @@ file somewhere you would keep a password.
 
 ```bash
 flutter analyze     # static analysis, currently clean
-flutter test        # 170 tests, all passing
+flutter test        # 171 tests, all passing
 ```
 
 Coverage:

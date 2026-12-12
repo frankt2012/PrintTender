@@ -12,6 +12,7 @@ import 'package:printer_maintenance/main.dart';
 import 'package:printer_maintenance/services/device_settings.dart';
 import 'package:printer_maintenance/ui/screens/add_log_entry_screen.dart';
 import 'package:printer_maintenance/ui/screens/edit_printer_screen.dart';
+import 'package:printer_maintenance/ui/screens/parts_screen.dart';
 import 'package:printer_maintenance/ui/screens/printer_detail_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart'
     show databaseFactoryFfiNoIsolate, inMemoryDatabasePath;
@@ -1083,6 +1084,33 @@ void main() {
     await settle(tester);
 
     expect((await parts.all()).single.quantity, 6);
+  });
+
+  testWidgets('the tablet sidebar reaches the shelf', (tester) async {
+    configureTablet(tester);
+
+    final printers = PrinterRepository();
+    await printers.insert(
+      Printer(name: 'Voron', createdAt: DateTime(2026, 1, 1)),
+    );
+    await PartRepository().insert(Part(
+      name: 'PTFE',
+      quantity: 1,
+      reorderLevel: 2,
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    ));
+
+    await tester.pumpWidget(const PrinterMaintenanceApp());
+    await pumpUntil(tester, find.text('Spare parts'));
+    await settle(tester);
+
+    // The two-pane shell lists the shelf beside the library, and flags it.
+    expect(find.text('1'), findsWidgets);
+
+    await tapWhenReady(tester, find.text('Spare parts'));
+    await pumpUntil(tester, find.byType(PartsScreen));
+    expect(find.text('PTFE'), findsOneWidget);
   });
 
   testWidgets('a never-done task ranks with the overdue ones', (tester) async {
