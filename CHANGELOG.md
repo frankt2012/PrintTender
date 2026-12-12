@@ -7,6 +7,29 @@ All notable changes to PrintTender are documented here. The format follows
 The release workflow takes each GitHub release's body from the matching section
 below, so the entry has to exist before the tag is pushed.
 
+## [1.7.0] - 2026-12-11
+
+### Added
+
+- **A spare-parts shelf**, reachable from the sidebar, the app menu and ⌘P. Track
+  nozzles, PTFE, filters and lubricant with a
+  quantity, a reorder level, a unit cost, supplier and where it lives. Parts at or
+  below their level are flagged on the shelf, and the dashboard says how many need
+  reordering. Use one or restock straight from a part's menu.
+- **Logging a job can take stock off the shelf.** The log form offers a "Take from
+  stock" picker with a quantity: the part is recorded on the entry and its count
+  drops when the job is saved, never below zero. The free-text parts field stays for
+  one-offs.
+- **CSV exports** for the maintenance history and the inventory, from the app menu
+  and, on the Mac, from the File menu.
+  One row per job (date, printer, task, nozzle, hours, part, quantity, cost, notes)
+  and one per part, with proper quoting so commas, quotes and multi-line notes
+  survive a spreadsheet.
+
+### Changed
+
+- Backups are now format 4 and include the shelf. Formats 1 to 3 still restore.
+
 ## [1.6.0] - 2026-12-11
 
 ### Added

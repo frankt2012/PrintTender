@@ -16,41 +16,61 @@ bool get _hasSavePanel =>
     defaultTargetPlatform == TargetPlatform.windows ||
     defaultTargetPlatform == TargetPlatform.linux;
 
-/// Saves [json] as [fileName], returning the path it was written to, or `null`
-/// if the user cancelled or the platform can only hand it to the share sheet.
+/// Saves [contents] as [fileName], returning the path it was written to, or
+/// `null` if the user cancelled or the platform can only hand it to the share
+/// sheet.
 ///
 /// Desktop gets an ordinary save panel. Android has no save panel, so the file
 /// goes to a temporary directory and out through the system share sheet, which
 /// offers "Save to Files", Drive, email and so on.
-Future<String?> shareBackupFile({
-  required String json,
+Future<String?> shareTextFile({
+  required String contents,
   required String fileName,
+  required String label,
+  required List<String> extensions,
+  required String mimeType,
+  required String subject,
 }) async {
   if (_hasSavePanel) {
     final location = await getSaveLocation(
       suggestedName: fileName,
-      acceptedTypeGroups: const <XTypeGroup>[
-        XTypeGroup(label: 'JSON backup', extensions: <String>['json']),
+      acceptedTypeGroups: <XTypeGroup>[
+        XTypeGroup(label: label, extensions: extensions),
       ],
     );
     if (location == null) return null;
-    await File(location.path).writeAsString(json);
+    await File(location.path).writeAsString(contents);
     return location.path;
   }
 
   final directory = await getTemporaryDirectory();
   final file = File(p.join(directory.path, fileName));
-  await file.writeAsString(json);
+  await file.writeAsString(contents);
 
   await SharePlus.instance.share(
     ShareParams(
       files: <XFile>[
-        XFile(file.path, mimeType: 'application/json', name: fileName),
+        XFile(file.path, mimeType: mimeType, name: fileName),
       ],
-      subject: 'Printer maintenance backup',
+      subject: subject,
     ),
   );
   return null;
+}
+
+/// The JSON backup flavour of [shareTextFile].
+Future<String?> shareBackupFile({
+  required String json,
+  required String fileName,
+}) {
+  return shareTextFile(
+    contents: json,
+    fileName: fileName,
+    label: 'JSON backup',
+    extensions: const <String>['json'],
+    mimeType: 'application/json',
+    subject: 'Printer maintenance backup',
+  );
 }
 
 /// Returns the contents of the chosen backup file, or `null` if the user

@@ -27,14 +27,20 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
   final _tasks = TaskRepository();
   final _logs = LogRepository();
   final _nozzleRepo = NozzleRepository();
+  final _partRepo = PartRepository();
 
   final _title = TextEditingController();
   final _hours = TextEditingController();
   final _parts = TextEditingController();
   final _cost = TextEditingController();
   final _notes = TextEditingController();
+  final _partQuantity = TextEditingController(text: '1');
 
   List<Printer> _printerOptions = const <Printer>[];
+  List<Part> _partOptions = const <Part>[];
+
+  /// 0 means "none picked": the free-text field is the only record.
+  int _selectedPartId = 0;
   List<PrinterTask> _scheduleOptions = const <PrinterTask>[];
   List<Nozzle> _nozzleOptions = const <Nozzle>[];
 
@@ -116,6 +122,7 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
     _title.dispose();
     _hours.dispose();
     _parts.dispose();
+    _partQuantity.dispose();
     _cost.dispose();
     _notes.dispose();
     super.dispose();
@@ -137,6 +144,8 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
       nozzles = await _nozzleRepo.forPrinter(printerId);
     }
 
+    final parts = await _partRepo.all();
+
     final preselected = widget.initialSchedule;
     final matchIndex = preselected == null
         ? -1
@@ -148,6 +157,7 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
       _selectedPrinterId = printerId;
       _scheduleOptions = schedules;
       _nozzleOptions = nozzles;
+      _partOptions = parts;
       final nozzleId =
           matchIndex >= 0 ? schedules[matchIndex].nozzleId : null;
       _nozzleTarget = nozzleId ?? 0;
@@ -225,6 +235,22 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
     return double.tryParse(raw);
   }
 
+  Part? get _selectedPart {
+    for (final part in _partOptions) {
+      if (part.id == _selectedPartId) return part;
+    }
+    return null;
+  }
+
+  /// The free-text column keeps a record even when the part is deleted later:
+  /// "2 × Brass nozzle 0.4", unless the user typed their own wording.
+  String _partsUsedText(Part? part, int? quantity) {
+    final typed = _parts.text.trim();
+    if (typed.isNotEmpty) return typed;
+    if (part == null) return '';
+    return '${quantity ?? 1} × ${part.name}';
+  }
+
   Future<void> _save() async {
     final printer = _printer;
     if (printer == null) {
@@ -237,6 +263,9 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
     final nozzleId = _effectiveNozzleId;
     final hours = _hoursValue;
     final cost = double.tryParse(_cost.text.trim().replaceAll(',', '.'));
+    final part = _selectedPart;
+    final partQuantity =
+        part == null ? null : (int.tryParse(_partQuantity.text.trim()) ?? 1);
 
     setState(() => _saving = true);
     try {
@@ -244,10 +273,12 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
         printerId: printer.id!,
         printerTaskId: schedule?.id,
         nozzleId: nozzleId,
+        partId: part?.id,
+        partQuantity: partQuantity,
         title: schedule?.taskName ?? _title.text.trim(),
         performedAt: _performedAt,
         hoursAtService: hours,
-        partsUsed: _parts.text.trim(),
+        partsUsed: _partsUsedText(part, partQuantity),
         cost: cost,
         notes: _notes.text.trim(),
         createdAt: DateTime.now(),
@@ -271,6 +302,12 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
           nozzleId == null &&
           hours > printer.totalPrintHours) {
         await _printers.setPrintHours(printer.id!, hours);
+      }
+
+      // The shelf follows the log: taking stock off is part of recording the
+      // job, not a separate chore.
+      if (part != null && part.id != null) {
+        await _partRepo.consume(part.id!, partQuantity ?? 1);
       }
 
       if (!mounted) return;
@@ -483,6 +520,69 @@ class _AddLogEntryScreenState extends State<AddLogEntryScreen> {
                 border: OutlineInputBorder(),
               ),
             ),
+            if (_partOptions.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Expanded(
+                    child: DropdownButtonFormField<int>(
+                      initialValue: _selectedPartId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Take from stock',
+                        helperText: 'Optional — it comes off the shelf',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: <DropdownMenuItem<int>>[
+                        const DropdownMenuItem<int>(
+                          value: 0,
+                          child: Text('Nothing from stock'),
+                        ),
+                        for (final part in _partOptions)
+                          DropdownMenuItem<int>(
+                            value: part.id,
+                            child: Text(
+                              '${part.name}  ·  ${part.stockLabel}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: _saving
+                          ? null
+                          : (value) => setState(() {
+                                _selectedPartId = value ?? 0;
+                                _partQuantity.text = '1';
+                              }),
+                    ),
+                  ),
+                  if (_selectedPart != null) ...<Widget>[
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 110,
+                      child: TextFormField(
+                        controller: _partQuantity,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'How many',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (value) {
+                          final quantity =
+                              int.tryParse(value?.trim() ?? '') ?? 0;
+                          if (quantity < 1) return 'At least 1';
+                          final part = _selectedPart;
+                          if (part != null && quantity > part.quantity) {
+                            return 'Only ${part.quantity} left';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
             const SizedBox(height: 16),
             TextFormField(
               controller: _cost,

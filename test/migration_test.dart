@@ -243,6 +243,35 @@ void main() {
     expect(nozzles.single.totalPrintHours, printer.totalPrintHours);
   });
 
+  test('an upgraded install gets an empty shelf it can use', () async {
+    await openUpgraded(withPrinter: true);
+
+    final parts = PartRepository();
+    expect(await parts.all(), isEmpty);
+
+    // The log columns the shelf added must work on a database that never had
+    // them, which is what the ALTERs in v5 buy.
+    final printer = (await PrinterRepository().all()).single;
+    final partId = await parts.insert(Part(
+      name: 'PTFE',
+      quantity: 2,
+      createdAt: DateTime(2026, 12, 11),
+      updatedAt: DateTime(2026, 12, 11),
+    ));
+    await LogRepository().insert(LogEntry(
+      printerId: printer.id!,
+      partId: partId,
+      partQuantity: 1,
+      title: 'New PTFE',
+      performedAt: DateTime(2026, 12, 11),
+      createdAt: DateTime(2026, 12, 11),
+    ));
+
+    final entry = (await LogRepository().forPrinter(printer.id!)).single;
+    expect(entry.partName, 'PTFE');
+    expect(entry.partQuantity, 1);
+  });
+
   test('an upgraded printer is simply not connected to Moonraker', () async {
     await openUpgraded(withPrinter: true);
 

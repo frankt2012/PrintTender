@@ -10,7 +10,7 @@ import '../data/database.dart';
 /// against the in-memory database; the platform bits live in `backup_io.dart`.
 class BackupService {
   static const String appTag = 'printer_maintenance';
-  static const int formatVersion = 3;
+  static const int formatVersion = 4;
 
   /// Tables in dependency order: parents first, so a restore never trips a
   /// foreign key.
@@ -18,6 +18,7 @@ class BackupService {
     'tasks',
     'printers',
     'nozzles',
+    'parts',
     'printer_tasks',
     'log_entries',
     'print_jobs',
@@ -67,10 +68,11 @@ class BackupService {
       );
     }
     for (final table in _tables) {
-      // Format 1 predates nozzles and format 3 predates print jobs; both are
-      // upgraded on restore.
+      // Format 1 predates nozzles, format 3 predates print jobs and format 4
+      // predates the spare-parts shelf; each is upgraded on restore.
       if (table == 'nozzles' && format < 2) continue;
       if (table == 'print_jobs' && format < 3) continue;
+      if (table == 'parts' && format < 4) continue;
       if (map[table] is! List) {
         throw FormatException('That backup is missing its "$table" section.');
       }
@@ -84,7 +86,8 @@ class BackupService {
     final rows = <String, List<Map<String, Object?>>>{
       for (final table in _tables)
         table: (table == 'nozzles' && format < 2) ||
-                (table == 'print_jobs' && format < 3)
+                (table == 'print_jobs' && format < 3) ||
+                (table == 'parts' && format < 4)
             ? <Map<String, Object?>>[]
             : _rows(snapshot, table),
     };

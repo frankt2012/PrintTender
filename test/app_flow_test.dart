@@ -982,6 +982,109 @@ void main() {
     );
   });
 
+  testWidgets('logging a job takes stock off the shelf', (tester) async {
+    configurePhone(tester);
+
+    final printers = PrinterRepository();
+    final printerId = await printers.insert(
+      Printer(name: 'Voron', createdAt: DateTime(2026, 1, 1)),
+    );
+    final parts = PartRepository();
+    final partId = await parts.insert(Part(
+      name: 'Brass nozzle 0.4',
+      quantity: 3,
+      reorderLevel: 1,
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    ));
+
+    await tester.pumpWidget(const PrinterMaintenanceApp());
+    await pumpUntil(tester, find.text('Voron'));
+    await tapWhenReady(tester, find.text('Voron'));
+    await pumpUntil(tester, find.text('Nothing scheduled'));
+    await settle(tester);
+
+    await tapWhenReady(
+      tester,
+      find.widgetWithText(FloatingActionButton, 'Log maintenance'),
+    );
+    await pumpUntil(tester, find.byType(AddLogEntryScreen));
+    await settle(tester);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'What did you do?'),
+      'Swapped nozzle',
+    );
+    await settle(tester);
+
+    // The shelf offers its parts; picking one asks how many.
+    await tester.tap(find.text('Nothing from stock'));
+    await settle(tester);
+    await tester.tap(find.textContaining('Brass nozzle 0.4').last);
+    await settle(tester);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'How many'),
+      '2',
+    );
+    await settle(tester);
+
+    await tester.tap(buttonIn(AddLogEntryScreen, FilledButton));
+    await pumpUntilGone(tester, find.byType(AddLogEntryScreen));
+
+    final stored = (await parts.all()).single;
+    expect(stored.id, partId);
+    expect(stored.quantity, 1);
+
+    final entry = (await LogRepository().forPrinter(printerId)).single;
+    expect(entry.partId, partId);
+    expect(entry.partQuantity, 2);
+    expect(entry.partsUsed, '2 × Brass nozzle 0.4');
+  });
+
+  testWidgets('the shelf warns about low stock and restocking clears it',
+      (tester) async {
+    configurePhone(tester);
+
+    final printers = PrinterRepository();
+    await printers.insert(
+      Printer(name: 'Voron', createdAt: DateTime(2026, 1, 1)),
+    );
+    final parts = PartRepository();
+    await parts.insert(Part(
+      name: 'Thermistor',
+      quantity: 1,
+      reorderLevel: 2,
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    ));
+
+    await tester.pumpWidget(const PrinterMaintenanceApp());
+    await pumpUntil(tester, find.text('1 spare part needs reordering'));
+
+    await tapWhenReady(tester, find.byTooltip('More'));
+    await settle(tester);
+    await tapWhenReady(tester, find.text('Spare parts'));
+    await pumpUntil(tester, find.text('Thermistor'));
+    await settle(tester);
+
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Thermistor'),
+          matching: find.byType(Card),
+        ),
+        matching: find.byType(PopupMenuButton<String>),
+      ),
+    );
+    await settle(tester);
+    await tapWhenReady(tester, find.text('Restock 5'));
+    await pumpUntil(tester, find.text('6'));
+    await settle(tester);
+
+    expect((await parts.all()).single.quantity, 6);
+  });
+
   testWidgets('a never-done task ranks with the overdue ones', (tester) async {
     configurePhone(tester);
 

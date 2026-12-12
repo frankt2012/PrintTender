@@ -959,7 +959,13 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
               : '') +
           (entry.nozzleLabel != null ? '  ·  ${entry.nozzleLabel}' : ''),
     ];
-    if (entry.partsUsed != null) lines.add('Parts: ${entry.partsUsed}');
+    if (entry.partName != null) {
+      lines.add(
+        'Parts: ${entry.partQuantity ?? 1} × ${entry.partName}',
+      );
+    } else if (entry.partsUsed != null) {
+      lines.add('Parts: ${entry.partsUsed}');
+    }
     if (entry.cost != null) lines.add('Cost: ${formatMoney(entry.cost!)}');
     if (entry.notes != null) lines.add(entry.notes!);
     return lines.join('\n');

@@ -81,6 +81,14 @@ does not recognise.
   parts you used, what it cost, and any notes — on the machine or on one of its
   nozzles. Completing a scheduled task resets its timer automatically.
 - **History & costs** — per-printer history plus a running total of parts spend.
+- **A spare-parts shelf** — nozzles, PTFE, filters and lubricant with a quantity, a
+  reorder level, unit cost, supplier and location. Anything at or below its level is
+  flagged on the shelf and summarised on the dashboard, and a part can be used or
+  restocked from its menu.
+- **Stock follows the work** — when you log a job you can take a part from the shelf
+  and say how many; the entry records it and the count drops by that amount.
+- **CSV exports** — the maintenance history and the inventory as spreadsheet-ready
+  CSV, through the same save panel or share sheet as backups.
 - **Backup** — export the whole database to a JSON file through the system share
   sheet (Save to Files, Drive, email, …) and restore it from a file picker.
 - **A Mac app rather than a phone app stretched** — on macOS the dashboard is a
@@ -338,7 +346,7 @@ file somewhere you would keep a password.
 
 ```bash
 flutter analyze     # static analysis, currently clean
-flutter test        # 151 tests, all passing
+flutter test        # 170 tests, all passing
 ```
 
 Coverage:
@@ -377,6 +385,16 @@ Coverage:
 - `test/prints_tab_test.dart` — the Prints tab: an unconnected printer offers
   Moonraker, and a connected one shows its host, Sync now, and each job's name,
   duration and filament.
+- `test/macos_flow_test.dart` — the Mac shell driven the way a user drives it: add
+  a printer, open the Spare Parts sheet from the sidebar, add a part, use one, press
+  Done and see the low-stock banner; and a log entry that takes stock off the shelf.
+  It renders headless at a size the test fixes, so it does not depend on the
+  machine's display or on the window staying put.
+- `test/parts_test.dart` — the shelf: low-stock and out-of-stock states, negative
+  counts clamped, consuming stopping at zero, restocking, deleting a part while
+  keeping the history that used it, the history join, CSV quoting of commas and
+  quotes and newlines, and a format-4 backup round trip that still restores a
+  format-3 one.
 - `test/app_flow_test.dart` — drives the actual UI at phone dimensions through
   adding a printer, assigning a task, seeing it flagged, and logging maintenance
   from the dashboard to clear it. Also covers the nozzle/build-plate setup fields,
@@ -694,7 +712,8 @@ to a printer you connect yourself — see [Printer sync](#printer-sync).
   adds. A task you had deleted comes back as a fresh, unscheduled entry. Going from
   v2 adds nozzles: each existing printer gets one carrying the type, size and hours
   its own columns held, and its schedules keep pointing at the machine. Going from
-  v3 adds the optional Moonraker link and the print jobs mirrored from it.
+  v3 adds the optional Moonraker link and the print jobs mirrored from it, and v4
+  adds the spare-parts shelf with the log entry's link to the part it used.
 - **Printer sync is read-only and one-way.** PrintTender never writes to the
   printer, never sends gcode and never touches the job queue; it asks for the
   history totals and the job list and stores a copy.
@@ -719,7 +738,6 @@ to a printer you connect yourself — see [Printer sync](#printer-sync).
 ## Possible next steps
 
 - Attach photos to log entries (`image_picker` + macOS entitlements).
-- Spare-parts inventory with stock levels and reorder thresholds.
 - Import print sessions from slicer history to advance the odometer automatically.
 - Cloud sync (Supabase or similar).
 

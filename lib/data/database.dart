@@ -18,7 +18,7 @@ class AppDatabase {
 
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _schemaVersion = 4;
+  static const int _schemaVersion = 5;
 
   Database? _db;
 
@@ -157,11 +157,29 @@ class AppDatabase {
     ''');
 
     await db.execute('''
+      CREATE TABLE parts (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        name          TEXT    NOT NULL,
+        category      TEXT,
+        quantity      INTEGER NOT NULL DEFAULT 0,
+        reorder_level INTEGER NOT NULL DEFAULT 0,
+        unit_cost     REAL,
+        supplier      TEXT,
+        location      TEXT,
+        notes         TEXT,
+        created_at    TEXT    NOT NULL,
+        updated_at    TEXT    NOT NULL
+      )
+    ''');
+
+    await db.execute('''
       CREATE TABLE log_entries (
         id               INTEGER PRIMARY KEY AUTOINCREMENT,
         printer_id       INTEGER NOT NULL REFERENCES printers(id)     ON DELETE CASCADE,
         printer_task_id  INTEGER          REFERENCES printer_tasks(id) ON DELETE SET NULL,
         nozzle_id        INTEGER          REFERENCES nozzles(id)       ON DELETE SET NULL,
+        part_id          INTEGER          REFERENCES parts(id)         ON DELETE SET NULL,
+        part_quantity    INTEGER,
         title            TEXT    NOT NULL,
         performed_at     TEXT    NOT NULL,
         hours_at_service REAL,
@@ -241,6 +259,7 @@ class AppDatabase {
     if (oldVersion < 2) await _upgradeToV2(db);
     if (oldVersion < 3) await _upgradeToV3(db);
     if (oldVersion < 4) await _upgradeToV4(db);
+    if (oldVersion < 5) await _upgradeToV5(db);
   }
 
   /// v2 adds months-based intervals, grouped library entries, and the printer's
@@ -351,5 +370,29 @@ class AppDatabase {
     await db.execute(
       'CREATE INDEX idx_print_jobs_printer ON print_jobs(printer_id)',
     );
+  }
+
+  /// v5 adds the spare-parts shelf and the link from a log entry to the part
+  /// it consumed.
+  Future<void> _upgradeToV5(Database db) async {
+    await db.execute('''
+      CREATE TABLE parts (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        name          TEXT    NOT NULL,
+        category      TEXT,
+        quantity      INTEGER NOT NULL DEFAULT 0,
+        reorder_level INTEGER NOT NULL DEFAULT 0,
+        unit_cost     REAL,
+        supplier      TEXT,
+        location      TEXT,
+        notes         TEXT,
+        created_at    TEXT    NOT NULL,
+        updated_at    TEXT    NOT NULL
+      )
+    ''');
+    await db.execute(
+      'ALTER TABLE log_entries ADD COLUMN part_id INTEGER REFERENCES parts(id) ON DELETE SET NULL',
+    );
+    await db.execute('ALTER TABLE log_entries ADD COLUMN part_quantity INTEGER');
   }
 }

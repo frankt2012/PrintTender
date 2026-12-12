@@ -445,6 +445,15 @@ class LogEntry {
   /// Joined in for display: "Nozzle 2".
   final String? nozzleLabel;
 
+  /// The inventory part this job consumed, if one was picked.
+  final int? partId;
+
+  /// How many of it were used.
+  final int? partQuantity;
+
+  /// Joined in for display: "Brass nozzle 0.4".
+  final String? partName;
+
   final String title;
   final DateTime performedAt;
   final double? hoursAtService;
@@ -459,6 +468,9 @@ class LogEntry {
     this.printerTaskId,
     this.nozzleId,
     this.nozzleLabel,
+    this.partId,
+    this.partQuantity,
+    this.partName,
     required this.title,
     required this.performedAt,
     this.hoursAtService,
@@ -473,6 +485,8 @@ class LogEntry {
         'printer_id': printerId,
         'printer_task_id': printerTaskId,
         'nozzle_id': nozzleId,
+        'part_id': partId,
+        'part_quantity': partQuantity,
         'title': title.trim(),
         'performed_at': performedAt.toIso8601String(),
         'hours_at_service': hoursAtService,
@@ -488,6 +502,9 @@ class LogEntry {
         printerTaskId: (map['printer_task_id'] as num?)?.toInt(),
         nozzleId: (map['nozzle_id'] as num?)?.toInt(),
         nozzleLabel: map['nozzle_label'] as String?,
+        partId: (map['part_id'] as num?)?.toInt(),
+        partQuantity: (map['part_quantity'] as num?)?.toInt(),
+        partName: map['part_name'] as String?,
         title: (map['title'] as String?) ?? 'Maintenance',
         performedAt: _parseDate(map['performed_at']) ?? DateTime.now(),
         hoursAtService: (map['hours_at_service'] as num?)?.toDouble(),
@@ -570,5 +587,104 @@ class PrintJob {
         totalDuration: (map['total_duration'] as num?)?.toDouble() ?? 0,
         filamentUsed: (map['filament_used'] as num?)?.toDouble() ?? 0,
         syncedAt: _parseDate(map['synced_at']) ?? DateTime.now(),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// Part — a spare kept on the shelf
+// ---------------------------------------------------------------------------
+
+@immutable
+class Part {
+  final int? id;
+  final String name;
+  final String? category;
+
+  /// How many are on the shelf. Never negative.
+  final int quantity;
+
+  /// At or below this the part is flagged for reordering.
+  final int reorderLevel;
+  final double? unitCost;
+  final String? supplier;
+  final String? location;
+  final String? notes;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  const Part({
+    this.id,
+    required this.name,
+    this.category,
+    this.quantity = 0,
+    this.reorderLevel = 0,
+    this.unitCost,
+    this.supplier,
+    this.location,
+    this.notes,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  bool get isLowStock => quantity <= reorderLevel;
+
+  /// What the shelf holds, in the words the list uses: "3 left" or "Out".
+  String get stockLabel => quantity <= 0 ? 'Out of stock' : '$quantity left';
+
+  Part copyWith({
+    int? id,
+    String? name,
+    String? category,
+    int? quantity,
+    int? reorderLevel,
+    double? unitCost,
+    bool clearUnitCost = false,
+    String? supplier,
+    String? location,
+    String? notes,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) {
+    return Part(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      category: category ?? this.category,
+      quantity: quantity ?? this.quantity,
+      reorderLevel: reorderLevel ?? this.reorderLevel,
+      unitCost: clearUnitCost ? null : (unitCost ?? this.unitCost),
+      supplier: supplier ?? this.supplier,
+      location: location ?? this.location,
+      notes: notes ?? this.notes,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  Map<String, Object?> toMap() => <String, Object?>{
+        if (id != null) 'id': id,
+        'name': name.trim(),
+        'category': _trimOrNull(category),
+        'quantity': quantity < 0 ? 0 : quantity,
+        'reorder_level': reorderLevel < 0 ? 0 : reorderLevel,
+        'unit_cost': unitCost,
+        'supplier': _trimOrNull(supplier),
+        'location': _trimOrNull(location),
+        'notes': _trimOrNull(notes),
+        'created_at': createdAt.toIso8601String(),
+        'updated_at': updatedAt.toIso8601String(),
+      };
+
+  factory Part.fromMap(Map<String, Object?> map) => Part(
+        id: (map['id'] as num?)?.toInt(),
+        name: (map['name'] as String?) ?? 'Part',
+        category: map['category'] as String?,
+        quantity: (map['quantity'] as num?)?.toInt() ?? 0,
+        reorderLevel: (map['reorder_level'] as num?)?.toInt() ?? 0,
+        unitCost: (map['unit_cost'] as num?)?.toDouble(),
+        supplier: map['supplier'] as String?,
+        location: map['location'] as String?,
+        notes: map['notes'] as String?,
+        createdAt: _parseDate(map['created_at']) ?? DateTime.now(),
+        updatedAt: _parseDate(map['updated_at']) ?? DateTime.now(),
       );
 }

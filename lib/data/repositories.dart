@@ -351,7 +351,7 @@ class LogRepository {
     final db = await _store.database;
     final rows = await db.rawQuery(
       '''
-      SELECT l.*,
+      SELECT l.*, p.name AS part_name,
              CASE
                WHEN l.nozzle_id IS NULL THEN NULL
                WHEN TRIM(COALESCE(n.label, '')) = '' THEN 'Nozzle ' || n.position
@@ -359,6 +359,7 @@ class LogRepository {
              END AS nozzle_label
       FROM log_entries l
       LEFT JOIN nozzles n ON n.id = l.nozzle_id
+      LEFT JOIN parts p ON p.id = l.part_id
       WHERE l.printer_id = ?
       ORDER BY l.performed_at DESC, l.id DESC
       ''',
@@ -371,7 +372,7 @@ class LogRepository {
     final db = await _store.database;
     final rows = await db.rawQuery(
       '''
-      SELECT l.*,
+      SELECT l.*, p.name AS part_name,
              CASE
                WHEN l.nozzle_id IS NULL THEN NULL
                WHEN TRIM(COALESCE(n.label, '')) = '' THEN 'Nozzle ' || n.position
@@ -379,10 +380,32 @@ class LogRepository {
              END AS nozzle_label
       FROM log_entries l
       LEFT JOIN nozzles n ON n.id = l.nozzle_id
+      LEFT JOIN parts p ON p.id = l.part_id
       ORDER BY l.performed_at DESC, l.id DESC
       LIMIT ?
       ''',
       <Object?>[limit],
+    );
+    return rows.map(LogEntry.fromMap).toList();
+  }
+
+  /// Every job ever logged, newest first. Used by the CSV export, so it must
+  /// not silently truncate.
+  Future<List<LogEntry>> all() async {
+    final db = await _store.database;
+    final rows = await db.rawQuery(
+      '''
+      SELECT l.*, p.name AS part_name,
+             CASE
+               WHEN l.nozzle_id IS NULL THEN NULL
+               WHEN TRIM(COALESCE(n.label, '')) = '' THEN 'Nozzle ' || n.position
+               ELSE TRIM(n.label)
+             END AS nozzle_label
+      FROM log_entries l
+      LEFT JOIN nozzles n ON n.id = l.nozzle_id
+      LEFT JOIN parts p ON p.id = l.part_id
+      ORDER BY l.performed_at DESC, l.id DESC
+      ''',
     );
     return rows.map(LogEntry.fromMap).toList();
   }
@@ -470,6 +493,114 @@ class PrintJobRepository {
       'print_jobs',
       where: 'printer_id = ?',
       whereArgs: <Object?>[printerId],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Spare parts — the shelf
+// ---------------------------------------------------------------------------
+
+class PartRepository {
+  final AppDatabase _store = AppDatabase.instance;
+
+  Future<List<Part>> all() async {
+    final db = await _store.database;
+    final rows = await db.query(
+      'parts',
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return rows.map(Part.fromMap).toList();
+  }
+
+  Future<List<Part>> lowStock() async {
+    final db = await _store.database;
+    final rows = await db.query(
+      'parts',
+      where: 'quantity <= reorder_level',
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return rows.map(Part.fromMap).toList();
+  }
+
+  Future<Part?> byId(int id) async {
+    final db = await _store.database;
+    final rows = await db.query(
+      'parts',
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return Part.fromMap(rows.first);
+  }
+
+  Future<int> insert(Part part) async {
+    final db = await _store.database;
+    return db.insert('parts', part.toMap());
+  }
+
+  Future<void> update(Part part) async {
+    assert(part.id != null, 'Cannot update a part without an id');
+    final db = await _store.database;
+    await db.update(
+      'parts',
+      part.toMap()..['updated_at'] = DateTime.now().toIso8601String(),
+      where: 'id = ?',
+      whereArgs: <Object?>[part.id],
+    );
+  }
+
+  Future<void> delete(int id) async {
+    final db = await _store.database;
+    await db.delete('parts', where: 'id = ?', whereArgs: <Object?>[id]);
+  }
+
+  /// Takes [quantity] off the shelf, never below zero.
+  Future<void> consume(int id, int quantity) async {
+    if (quantity <= 0) return;
+    final db = await _store.database;
+    final rows = await db.query(
+      'parts',
+      columns: <String>['quantity'],
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final left = ((rows.first['quantity'] as num?)?.toInt() ?? 0) - quantity;
+    await db.update(
+      'parts',
+      <String, Object?>{
+        'quantity': left < 0 ? 0 : left,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+  }
+
+  /// Puts [quantity] back on the shelf.
+  Future<void> restock(int id, int quantity) async {
+    if (quantity <= 0) return;
+    final db = await _store.database;
+    final rows = await db.query(
+      'parts',
+      columns: <String>['quantity'],
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final total = ((rows.first['quantity'] as num?)?.toInt() ?? 0) + quantity;
+    await db.update(
+      'parts',
+      <String, Object?>{
+        'quantity': total,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
     );
   }
 }

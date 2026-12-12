@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../services/backup.dart';
+import '../../services/csv_export.dart';
 import '../../services/backup_io.dart';
 import '../../services/battery_optimization.dart';
 import '../../services/device_settings.dart';
@@ -20,6 +21,7 @@ import '../update_prompt.dart';
 import '../widgets.dart';
 import 'add_log_entry_screen.dart';
 import 'edit_printer_screen.dart';
+import 'parts_screen.dart';
 import 'printer_detail_screen.dart';
 import 'settings_screen.dart';
 import 'task_definitions_screen.dart';
@@ -48,6 +50,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   final _printers = PrinterRepository();
   final _tasks = TaskRepository();
   final _logs = LogRepository();
+  final _parts = PartRepository();
   final _nozzles = NozzleRepository();
 
   List<Printer> _printersList = const <Printer>[];
@@ -58,6 +61,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   Map<int, String> _printerNames = const <int, String>{};
   int _overdueCount = 0;
   double _totalCost = 0;
+  int _lowStock = 0;
   bool _loading = true;
   Object? _error;
   bool _showBoard = false;
@@ -254,9 +258,11 @@ class _DashboardScreenState extends State<DashboardScreen>
 
       final recent = await _logs.recent(limit: 8);
       final totalCost = await _logs.totalCost();
+      final lowStock = (await _parts.lowStock()).length;
 
       if (!mounted) return;
       setState(() {
+        _lowStock = lowStock;
         _printersList = printers;
         _statuses = statuses;
         _attention = attention;
@@ -314,6 +320,68 @@ class _DashboardScreenState extends State<DashboardScreen>
       pushPage((_) => const TaskDefinitionsScreen(), name: 'library'),
     );
     await _load();
+  }
+
+  Future<void> _openParts() async {
+    await Navigator.of(context).push(
+      pushPage((_) => const PartsScreen(), name: 'parts'),
+    );
+    await _load();
+  }
+
+  /// Writes every maintenance job as CSV, for a spreadsheet rather than a
+  /// backup.
+  Future<void> _exportHistoryCsv() async {
+    try {
+      final entries = await _logs.all();
+      if (entries.isEmpty) {
+        if (mounted) showSnack(context, 'There is no history to export yet.');
+        return;
+      }
+      final csv = CsvExport.history(entries, _printerNames);
+      final path = await shareTextFile(
+        contents: csv,
+        fileName: 'printtender-history-${CsvExport.fileDate(DateTime.now())}.csv',
+        label: 'CSV table',
+        extensions: const <String>['csv'],
+        mimeType: 'text/csv',
+        subject: 'PrintTender maintenance history',
+      );
+      if (!mounted) return;
+      if (path != null) {
+        showSnack(context, 'History exported to ${p.basename(path)}.');
+      }
+    } catch (error) {
+      if (!mounted) return;
+      showSnack(context, 'Could not export the history: $error');
+    }
+  }
+
+  /// Writes the shelf as CSV: what is in stock and what needs reordering.
+  Future<void> _exportInventoryCsv() async {
+    try {
+      final parts = await _parts.all();
+      if (parts.isEmpty) {
+        if (mounted) showSnack(context, 'There are no spare parts to export yet.');
+        return;
+      }
+      final csv = CsvExport.inventory(parts);
+      final path = await shareTextFile(
+        contents: csv,
+        fileName: 'printtender-parts-${CsvExport.fileDate(DateTime.now())}.csv',
+        label: 'CSV table',
+        extensions: const <String>['csv'],
+        mimeType: 'text/csv',
+        subject: 'PrintTender spare parts',
+      );
+      if (!mounted) return;
+      if (path != null) {
+        showSnack(context, 'Inventory exported to ${p.basename(path)}.');
+      }
+    } catch (error) {
+      if (!mounted) return;
+      showSnack(context, 'Could not export the inventory: $error');
+    }
   }
 
   /// Device settings, which today means the time of the daily digest.
@@ -493,6 +561,9 @@ class _DashboardScreenState extends State<DashboardScreen>
               if (value == 'settings') _openSettings();
               if (value == 'export') _exportBackup();
               if (value == 'import') _importBackup();
+              if (value == 'parts') _openParts();
+              if (value == 'csv-history') _exportHistoryCsv();
+              if (value == 'csv-parts') _exportInventoryCsv();
             },
             itemBuilder: (context) => const <PopupMenuEntry<String>>[
               PopupMenuItem<String>(
@@ -508,6 +579,30 @@ class _DashboardScreenState extends State<DashboardScreen>
                 child: ListTile(
                   leading: Icon(Icons.restore_outlined),
                   title: Text('Import backup'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'parts',
+                child: ListTile(
+                  leading: Icon(Icons.inventory_2_outlined),
+                  title: Text('Spare parts'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'csv-history',
+                child: ListTile(
+                  leading: Icon(Icons.table_chart_outlined),
+                  title: Text('Export history (CSV)'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'csv-parts',
+                child: ListTile(
+                  leading: Icon(Icons.table_chart_outlined),
+                  title: Text('Export inventory (CSV)'),
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
@@ -590,6 +685,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                   label: 'Maintenance Tasks',
                   icon: Icons.library_books_outlined,
                   onTap: _openLibrary,
+                ),
+                MacSidebarTile(
+                  label: 'Spare Parts',
+                  icon: Icons.inventory_2_outlined,
+                  onTap: _openParts,
+                  trailing:
+                      _lowStock > 0 ? MacSidebarBadge(count: _lowStock) : null,
                 ),
               ],
             ),
@@ -795,6 +897,14 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
             onSelected: _importBackup,
           ),
+          PlatformMenuItem(
+            label: 'Export History as CSV…',
+            onSelected: _exportHistoryCsv,
+          ),
+          PlatformMenuItem(
+            label: 'Export Inventory as CSV…',
+            onSelected: _exportInventoryCsv,
+          ),
         ],
       ),
       PlatformMenu(
@@ -815,6 +925,14 @@ class _DashboardScreenState extends State<DashboardScreen>
               meta: true,
             ),
             onSelected: _openLibrary,
+          ),
+          PlatformMenuItem(
+            label: 'Spare Parts…',
+            shortcut: const SingleActivator(
+              LogicalKeyboardKey.keyP,
+              meta: true,
+            ),
+            onSelected: _openParts,
           ),
         ],
       ),
@@ -936,6 +1054,10 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
             ],
           ),
+          if (_lowStock > 0) ...<Widget>[
+            const SizedBox(height: 12),
+            _LowStockBanner(count: _lowStock, onOpen: _openParts),
+          ],
           if (_attention.isNotEmpty) ...<Widget>[
             const SizedBox(height: 24),
             SectionHeader(
@@ -1038,6 +1160,38 @@ class _AttentionTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A quiet nudge that the shelf needs attention, below the stat cards rather
+/// than in "Needs attention", which is about scheduled maintenance.
+class _LowStockBanner extends StatelessWidget {
+  const _LowStockBanner({required this.count, required this.onOpen});
+
+  final int count;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      color: theme.colorScheme.errorContainer.withValues(alpha: 0.35),
+      child: ListTile(
+        leading: Icon(
+          Icons.inventory_2_outlined,
+          color: theme.colorScheme.error,
+        ),
+        title: Text(
+          count == 1
+              ? '1 spare part needs reordering'
+              : '$count spare parts need reordering',
+        ),
+        subtitle: const Text('At or below the stock level you set.'),
+        trailing: TextButton(onPressed: onOpen, child: const Text('Review')),
+        onTap: onOpen,
       ),
     );
   }
