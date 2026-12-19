@@ -141,10 +141,19 @@ jobs:
       - name: Build the Windows app
         run: flutter build windows --release
 
+      - name: Install Inno Setup
+        run: |
+          curl.exe -L -s -o "$env:RUNNER_TEMP\innosetup.exe" https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+          Start-Process -FilePath "$env:RUNNER_TEMP\innosetup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait
+
+      - name: Build the installer
+        run: |
+          & "C:\Program Files\Inno Setup 7\ISCC.exe" "/DMyAppVersion=${{ steps.version.outputs.version }}" "windows\installer\printtender.iss"
+
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: build/windows/x64/runner/Release/
+          path: dist/PrintTender-*-setup.exe
           if-no-files-found: error
 
   release:
@@ -210,11 +219,11 @@ jobs:
           set -euo pipefail
           ls -l PrintTender-*
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" PrintTender-*.apk PrintTender-*.dmg --clobber
+            gh release upload "$GITHUB_REF_NAME" PrintTender-*.apk PrintTender-*.dmg PrintTender-*-setup.exe --clobber
             gh release edit "$GITHUB_REF_NAME" --notes-file release-body.md
           else
             gh release create "$GITHUB_REF_NAME" \
               --title "PrintTender ${GITHUB_REF_NAME#v}" \
               --notes-file release-body.md \
-              PrintTender-*.apk PrintTender-*.dmg
+              PrintTender-*.apk PrintTender-*.dmg PrintTender-*-setup.exe
           fi

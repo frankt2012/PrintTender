@@ -7,6 +7,22 @@ All notable changes to PrintTender are documented here. The format follows
 The release workflow takes each GitHub release's body from the matching section
 below, so the entry has to exist before the tag is pushed.
 
+## [1.8.0] - 2026-12-18
+
+### Added
+
+- **A Windows desktop app.** PrintTender now builds and runs on 64-bit Windows
+  with the same database, library, schedules, history, spare-parts shelf, CSV
+  exports and Moonraker printer sync as the other platforms. The interface is the
+  Material layout used on Android, in a resizable window titled PrintTender.
+- **A Windows installer.** `PrintTender-<version>-setup.exe` installs per user
+  under `%LocalAppData%\Programs\PrintTender` without an administrator prompt,
+  adds Start-menu and optional desktop shortcuts, and registers an uninstaller.
+  Your data in `%AppData%\Frank Triolo\PrintTender` is left alone by an
+  uninstall. The installer is unsigned, so SmartScreen warns once.
+- **Notifications on Windows**, using the plugin's Windows backend, and a
+  Windows build job in the release workflow so the port stays compiling.
+
 ## [1.7.1] - 2026-12-11
 
 ### Fixed

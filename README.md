@@ -1,7 +1,8 @@
 # PrintTender
 
 A local-first maintenance tracker for 3D printers. Runs as a **native macOS desktop
-app** and an **Android app** from a single Flutter codebase. All data lives in a
+app**, a **Windows desktop app** and an **Android app** from a single Flutter
+codebase. All data lives in a
 SQLite database on the device — no account, no server, and it works fully offline.
 The only network use is an optional update check and, if you connect a printer,
 read-only requests to that printer on your own network. Both can be left alone.
@@ -16,6 +17,7 @@ Installers are attached to the [latest release](https://github.com/frankt2012/Pr
 |---|---|---|
 | macOS | `PrintTender-<version>.dmg` | macOS 12 or later, Apple Silicon or Intel |
 | Android | `PrintTender-<version>.apk` | Android 7.0 or later, arm64-v8a / armeabi-v7a / x86_64 |
+| Windows | `PrintTender-<version>-setup.exe` | 64-bit Windows 10 or later |
 
 On macOS, Homebrew can install it (and keep it in `/Applications` like any cask):
 
@@ -48,6 +50,16 @@ The APK is signed with its own release key rather than the public Android debug 
 so later versions install over it as updates. Android still asks you to allow
 installing from unknown apps the first time, and Play Protect may flag an app it
 does not recognise.
+
+### Windows: SmartScreen warns once
+
+The installer is not code-signed (there is no Windows code-signing certificate
+behind it), so SmartScreen says **"Windows protected your PC"**: choose **More
+info → Run anyway**. It installs per user under
+`%LocalAppData%\Programs\PrintTender` without an administrator prompt, adds a
+Start-menu shortcut and an optional desktop icon, and registers an uninstaller in
+*Apps & features*. Your data in `%AppData%\Frank Triolo\PrintTender` is left alone
+when you uninstall.
 
 ## What it does
 
@@ -150,10 +162,15 @@ tested against, and the paths they live at here.
 | OpenJDK | 21.0.12.1 | `/opt/homebrew/opt/openjdk@21` |
 | Android SDK | platform 36, build-tools 36.0.0 | `/opt/homebrew/share/android-commandlinetools` |
 | CocoaPods | 1.17.0 | `/opt/homebrew/bin/pod` |
+| Visual Studio | Build Tools 2022, C++ workload + ATL | C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools (Windows) |
+| Inno Setup | 7.1.1 | C:\Program Files\Inno Setup 7 (Windows) |
 
 `flutter doctor` reports the Android toolchain as fully green. The macOS desktop
 target additionally needs **full Xcode** (the Command Line Tools alone are not
-enough) — see below.
+enough) — see below. The Windows target needs Visual Studio Build Tools with the
+**Desktop development with C++** workload (and its **ATL** component, which
+`flutter_local_notifications_windows` includes) plus Inno Setup to build the
+installer.
 
 ## Running
 
@@ -278,6 +295,30 @@ Signing** in Keychain Access → Certificate Assistant, then use its name. It on
 grants a stable local identity; it is trusted nowhere else. Without an Apple
 Developer membership there is no Developer ID signing and no notarization, which
 is the expected state of a personal app.
+
+### Windows desktop
+
+The project is developed on Windows 11 (ARM64, x64 binaries running under Prism;
+`flutter build windows` produces `build\windows\x64\runner\Release\PrintTender.exe`):
+
+```powershell
+flutter pub get
+flutter build windows --release
+```
+
+SQLite needs no extra package: `sqlite3` 3.x bundles its native library through
+Dart build hooks, so `sqlite3.dll` lands beside the executable. To build the
+installer with Inno Setup:
+
+```powershell
+& "C:\Program Files\Inno Setup 7\ISCC.exe" /DMyAppVersion=1.8.0 windows\installer\printtender.iss
+# -> dist\PrintTender-1.8.0-setup.exe
+```
+
+The daily digest uses `flutter_local_notifications`' Windows backend (initialised
+in `lib/services/notifications.dart`); scheduled toasts for an unpackaged app are
+best-effort. The update prompt on Windows opens the release page rather than
+downloading anything, since the app cannot replace its own installation.
 
 ## Releases
 
@@ -705,7 +746,10 @@ to a printer you connect yourself — see [Printer sync](#printer-sync).
   initialises `sqflite_common_ffi` and drives the OS SQLite library directly.
 - **Storage location:** on macOS the database lives inside the sandbox container at
   `~/Library/Containers/com.franktriolo.printerMaintenance/Data/Library/Application Support/…`;
-  on Android it lives in the app's private data directory.
+  on Android it lives in the app's private data directory; on Windows it lives at
+  `%AppData%\Frank Triolo\PrintTender` (that path comes from the runner's version
+  info, so changing the CompanyName/ProductName strings on another build would
+  move the data).
 - **Schema upgrades:** the schema is versioned and upgraded in place on open. Going
   from a v1 database renames the original eight seeded tasks (so any schedules
   already attached to them keep working) and then inserts whatever the full library
@@ -737,6 +781,9 @@ to a printer you connect yourself — see [Printer sync](#printer-sync).
 
 ## Possible next steps
 
+- A desktop shell for Windows: the Mac's sidebar, sheets and menu bar are gated on
+  macOS, so Windows currently shows the Material layout inside a desktop window.
+- Windows code signing, so the installer stops triggering SmartScreen.
 - Attach photos to log entries (`image_picker` + macOS entitlements).
 - Import print sessions from slicer history to advance the odometer automatically.
 - Cloud sync (Supabase or similar).

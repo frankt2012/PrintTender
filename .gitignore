@@ -49,3 +49,6 @@ app.*.map.json
 
 # Machine- and cache-specific paths the per-platform ignores miss
 /android/.kotlin/
+
+# Windows installer output
+/dist/
