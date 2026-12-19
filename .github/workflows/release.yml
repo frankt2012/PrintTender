@@ -119,6 +119,34 @@ jobs:
           path: PrintTender-*.dmg
           if-no-files-found: error
 
+  windows:
+    name: Windows build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Read the version from pubspec.yaml
+        id: version
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build the Windows app
+        run: flutter build windows --release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: build/windows/x64/runner/Release/
+          if-no-files-found: error
+
   release:
     name: Publish
     needs: [android, macos]

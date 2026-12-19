@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/updater.dart';
+import 'macos_theme.dart';
 
 /// Turns a release body into something readable in a dialog: headings lose
 /// their hashes, bold markers go, blank lines collapse, and a long list is cut
@@ -32,7 +33,10 @@ String summariseNotes(String notes, {int maxLines = 10}) {
 /// because a sandboxed desktop app cannot replace itself.
 Future<void> showUpdatePrompt(BuildContext context, UpdateInfo update) async {
   final installable = Updater.isAndroid;
-  final canDownload = installable ? update.hasApk : update.hasDmg;
+  // Only the platforms with a packaged installer the app knows how to open;
+  // Windows goes to the release page instead of downloading a DMG.
+  final canDownload =
+      installable ? update.hasApk : (isMacOS && update.hasDmg);
   final canInstall = installable && canDownload && await Updater.canInstall();
   if (!context.mounted) return;
 

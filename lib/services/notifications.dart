@@ -181,6 +181,13 @@ class ReminderService {
           android: AndroidInitializationSettings('@mipmap/ic_launcher'),
           iOS: DarwinInitializationSettings(),
           macOS: DarwinInitializationSettings(),
+          // Unpackaged Windows apps need their own identity before a toast
+          // can be shown; the GUID ties the activation callback to this app.
+          windows: WindowsInitializationSettings(
+            appName: 'PrintTender',
+            appUserModelId: 'com.franktriolo.printerMaintenance',
+            guid: 'd3b3c1a2-7e4f-4c8b-9a61-2f5e8d0c4b77',
+          ),
         ),
       );
       await _plugin
