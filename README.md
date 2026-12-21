@@ -10,6 +10,7 @@ read-only requests to that printer on your own network. Both can be left alone.
 ## Download
 
 [![Latest release](https://img.shields.io/github/v/release/frankt2012/PrintTender?label=latest%20release&sort=semver)](https://github.com/frankt2012/PrintTender/releases/latest)
+[![Website](https://img.shields.io/badge/website-frankt2012.github.io%2FPrintTender-blue)](https://frankt2012.github.io/PrintTender/)
 
 Installers are attached to the [latest release](https://github.com/frankt2012/PrintTender/releases/latest):
 
@@ -525,7 +526,9 @@ lib/
       add_log_entry_screen.dart   record maintenance
       task_definitions_screen.dart maintenance library CRUD
 docs/
-  screenshots/                    the images used in this README
+  index.html, styles.css, script.js   the GitHub Pages site
+  icon-512.png, favicon.png       site artwork derived from the app icon
+  screenshots/                    the images used in this README and the site
 assets/
   icon/
     PrintTender Round.png    Android artwork as supplied, 1024×1024

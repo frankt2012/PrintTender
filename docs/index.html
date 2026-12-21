@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PrintTender — Maintenance tracking for 3D printers</title>
+  <meta name="description" content="PrintTender is a local-first maintenance tracker for 3D printers. Schedules, due dates, print-hour odometers, history, spare parts and optional Moonraker sync — on macOS, Windows and Android, with no account and no cloud.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f5f7">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="PrintTender — Maintenance tracking for 3D printers">
+  <meta property="og:description" content="A local-first maintenance tracker for 3D printers. Schedules, reminders, spare parts and read-only Moonraker sync — offline on macOS, Windows and Android.">
+  <meta property="og:image" content="https://frankt2012.github.io/PrintTender/screenshots/macos-dashboard-dark.png">
+  <meta property="og:url" content="https://frankt2012.github.io/PrintTender/">
+  <meta name="twitter:card" content="summary_large_image">
+  <script>
+    (function () {
+      try {
+        var param = new URLSearchParams(window.location.search).get('theme');
+        if (param === 'light' || param === 'dark') {
+          document.documentElement.dataset.theme = param;
+          return;
+        }
+        var saved = localStorage.getItem('pt-theme');
+        var dark = saved
+          ? saved === 'dark'
+          : window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 20h16"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m0 0-5.5-5.5M19 12l-5.5 5.5"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8m-4-4v4"/></symbol>
+    <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01M13 6.5h.01"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></symbol>
+    <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.9-2.9 2.4-2.6Z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01M2 9.5a15 15 0 0 1 20 0"/></symbol>
+    <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="m3 3 18 18M8.5 16a5 5 0 0 1 7 0M12 19.5h.01M5 12.5a10 10 0 0 1 3-2M2 9.5a15 15 0 0 1 4.5-2.8M19 12.5a10 10 0 0 0-4-2.4M22 9.5a15 15 0 0 0-8-3.7"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3ZM4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10m5 10V4m5 16v-7m5 7V8"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 13l9 5 9-5M3 17l9 5 9-5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.5 3.2 7.7 7.5 9.5 4.3-1.8 7.5-5 7.5-9.5V6L12 3Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.5 1.5m11.2 11.2 1.5 1.5M2 12h2m16 0h2M4.9 19.1l1.5-1.5M17.6 6.4l1.5-1.5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top" aria-label="PrintTender home">
+        <img src="icon-512.png" alt="" width="34" height="34">
+        <span>PrintTender</span>
+      </a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu">
+        <svg class="ic"><use href="#i-menu"/></svg>
+      </button>
+      <nav class="site-nav" id="site-nav" aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#download">Download</a>
+        <a href="https://github.com/frankt2012/PrintTender" rel="noopener">GitHub</a>
+        <button class="icon-btn theme-toggle" type="button" aria-label="Toggle appearance">
+          <svg class="ic icon-moon"><use href="#i-moon"/></svg>
+          <svg class="ic icon-sun"><use href="#i-sun"/></svg>
+        </button>
+        <a class="btn btn-sm btn-primary nav-cta" href="#download">
+          <svg class="ic"><use href="#i-download"/></svg>
+          Download
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="dot"></span> Local-first 3D printer care</p>
+          <h1>Know what your printers need <span class="grad">before they tell you.</span></h1>
+          <p class="lead">PrintTender tracks maintenance schedules, print-hour odometers, spare parts and costs for every printer in your workshop — in one private app that works fully offline.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-lg" href="https://github.com/frankt2012/PrintTender/releases/latest" rel="noopener">
+              <svg class="ic"><use href="#i-download"/></svg>
+              Download latest release
+            </a>
+            <a class="btn btn-ghost btn-lg" href="https://github.com/frankt2012/PrintTender" rel="noopener">
+              <svg class="ic"><use href="#i-github"/></svg>
+              View source
+            </a>
+          </div>
+          <div class="hero-meta">
+            <span class="version-pill"><span class="pulse"></span><span data-release-version>v1.8.1</span></span>
+            <span class="sep">·</span>
+            <span>Free &amp; open source</span>
+            <span class="sep">·</span>
+            <span>MIT licensed</span>
+          </div>
+          <ul class="platform-list" aria-label="Supported platforms">
+            <li><svg class="ic"><use href="#i-monitor"/></svg> macOS 12+</li>
+            <li><svg class="ic"><use href="#i-window"/></svg> Windows 10+</li>
+            <li><svg class="ic"><use href="#i-phone"/></svg> Android 7+</li>
+          </ul>
+        </div>
+        <div class="hero-visual">
+          <div class="glow" aria-hidden="true"></div>
+          <figure class="app-frame">
+            <img src="screenshots/macos-dashboard-dark.png" width="1180" height="820" alt="PrintTender on macOS in dark mode: a printer sidebar, workshop totals and a list of maintenance tasks that need attention.">
+          </figure>
+          <div class="float-chip chip-a">
+            <svg class="ic"><use href="#i-bell"/></svg>
+            <span><strong>5 tasks overdue</strong><small>surfaced at a glance</small></span>
+          </div>
+          <div class="float-chip chip-b">
+            <svg class="ic"><use href="#i-shield"/></svg>
+            <span><strong>Your data stays local</strong><small>No account, no cloud</small></span>
+          </div>
+        </div>
+      </div>
+      <div class="wrap facts">
+        <div class="fact"><strong>58</strong><span>built-in maintenance tasks</span></div>
+        <div class="fact"><strong>3</strong><span>platforms from one Flutter app</span></div>
+        <div class="fact"><strong>0</strong><span>accounts or subscriptions</span></div>
+        <div class="fact"><strong>100%</strong><span>usable offline</span></div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Everything on the bench</p>
+          <h2>Maintenance that keeps up with the printing.</h2>
+          <p class="section-lead">Track every printer, nozzle and consumable — then let timers and reminders handle the remembering.</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature-card">
+            <div class="feature-icon"><svg class="ic"><use href="#i-wrench"/></svg></div>
+            <h3>Per-printer schedules</h3>
+            <p>Assign any task to a printer or a specific nozzle, triggered every N print hours, every N months, or both. Mark one done from its card menu or tick several and mark them done together.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon"><svg class="ic"><use href="#i-clock"/></svg></div>
+            <h3>Print-hour odometers</h3>
+            <p>Each printer and nozzle carries its own hour meter. Completing a job resets the timer automatically, and the card shows hours or days left at a glance.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon"><svg class="ic"><use href="#i-bell"/></svg></div>
+            <h3>Due status and reminders</h3>
+            <p>Every job is graded OK, Due soon or Overdue. The dashboard lists what needs attention across the workshop, and an optional daily digest notifies you only when something is due.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon"><svg class="ic"><use href="#i-wifi"/></svg></div>
+            <h3>Moonraker sync</h3>
+            <p>Connect a Klipper printer on your LAN to pull total print time and recent jobs, with read-only requests. Syncs on launch or on demand; API keys stay on your device.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon"><svg class="ic"><use href="#i-box"/></svg></div>
+            <h3>Spare-parts shelf</h3>
+            <p>Keep nozzles, PTFE, filters and lubricant with quantities, reorder levels, unit cost and locations. Low-stock items are flagged, and logging a job can consume stock automatically.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon"><svg class="ic"><use href="#i-chart"/></svg></div>
+            <h3>History, costs and CSV</h3>
+            <p>See what was done, when, at what hour reading and what it cost. Export your maintenance history and inventory as spreadsheet-ready CSV files.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon"><svg class="ic"><use href="#i-calendar"/></svg></div>
+            <h3>Year board</h3>
+            <p>A twelve-month grid of the year's maintenance on desktop and Android tablets, showing what was logged when and what the schedules have coming next.</p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon"><svg class="ic"><use href="#i-layers"/></svg></div>
+            <h3>Native-feeling on every screen</h3>
+            <p>On macOS, PrintTender is a proper Mac app with a source list, menu bar shortcuts and sheets. On Android tablets from 600 dp it switches to a two-pane layout. Phone screens keep stock Material.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="how">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Simple routine</p>
+          <h2>Bring order to the maintenance bench.</h2>
+        </div>
+        <ol class="steps">
+          <li class="step">
+            <span class="step-num">1</span>
+            <h3>Add your printers</h3>
+            <p>Name each machine, note its hours and add nozzles if it has more than one. Everything starts from the built-in library of 58 tasks.</p>
+          </li>
+          <li class="step">
+            <span class="step-num">2</span>
+            <h3>Set the intervals</h3>
+            <p>Assign jobs like belts, lead screws, fans or filters with hour and calendar triggers. Snooze anything you cannot get to yet.</p>
+          </li>
+          <li class="step">
+            <span class="step-num">3</span>
+            <h3>Log the work</h3>
+            <p>Mark tasks done when you finish them, log parts and costs, and let the timers reset. Sync with Moonraker to keep print hours current.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section" id="screenshots">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">A look inside</p>
+          <h2>Dark, light and every printer in between.</h2>
+          <p class="section-lead">Screenshots from a demo workshop. Click any image to enlarge it.</p>
+        </div>
+
+        <div class="shots shots-desktop">
+          <button class="shot shot-wide" type="button" data-full="screenshots/macos-dashboard-light.png" data-caption="Dashboard in light mode — workshop totals and the shared needs-attention list.">
+            <img src="screenshots/macos-dashboard-light.png" width="1180" height="820" loading="lazy" alt="PrintTender dashboard on macOS in light mode with four printers and five overdue tasks.">
+            <span class="shot-caption">Workshop overview · light</span>
+          </button>
+          <button class="shot" type="button" data-full="screenshots/macos-printer-dark.png" data-caption="A printer's schedule tab in dark mode — most urgent tasks first, with hours or days left on each badge.">
+            <img src="screenshots/macos-printer-dark.png" width="1180" height="820" loading="lazy" alt="The Voron 2.4 350 schedule tab in dark mode showing tasks sorted by urgency.">
+            <span class="shot-caption">Printer schedule</span>
+          </button>
+          <button class="shot" type="button" data-full="screenshots/macos-library-dark.png" data-caption="The maintenance library — 58 editable tasks across nine categories.">
+            <img src="screenshots/macos-library-dark.png" width="1180" height="820" loading="lazy" alt="The maintenance task library sheet in dark mode.">
+            <span class="shot-caption">Maintenance library</span>
+          </button>
+          <button class="shot" type="button" data-full="screenshots/macos-history-dark.png" data-caption="History keeps what each job cost and which parts were used, per printer.">
+            <img src="screenshots/macos-history-dark.png" width="1180" height="820" loading="lazy" alt="Per-printer history listing parts used and cost per job.">
+            <span class="shot-caption">History and costs</span>
+          </button>
+          <button class="shot" type="button" data-full="screenshots/macos-year-board-dark.png" data-caption="The year board — a twelve-month strip above each schedule's due date.">
+            <img src="screenshots/macos-year-board-dark.png" width="1180" height="820" loading="lazy" alt="The year board showing a twelve-month calendar strip of maintenance.">
+            <span class="shot-caption">Year board</span>
+          </button>
+          <button class="shot" type="button" data-full="screenshots/macos-log-entry-dark.png" data-caption="Logging a job — title, date, hours, parts, cost and notes in one sheet.">
+            <img src="screenshots/macos-log-entry-dark.png" width="1180" height="820" loading="lazy" alt="The log-entry sheet with a job title typed in.">
+            <span class="shot-caption">Logging a job</span>
+          </button>
+        </div>
+
+        <div class="android-row">
+          <div class="android-copy">
+            <p class="eyebrow">In the workshop</p>
+            <h3>The same workshop in your pocket.</h3>
+            <p>The Android app keeps the stock Material look, with a tablet layout from 600 dp on the shorter side. Mark tasks done, log jobs and check what's due right beside the printer.</p>
+            <a class="text-link" href="#download">Get the Android APK <svg class="ic"><use href="#i-arrow"/></svg></a>
+          </div>
+          <div class="phones">
+            <button class="phone shot-phone" type="button" data-full="screenshots/android-dashboard-dark.png" data-caption="Android dashboard in dark mode.">
+              <img src="screenshots/android-dashboard-dark.png" width="540" height="1200" loading="lazy" alt="Android dashboard in dark mode.">
+            </button>
+            <button class="phone shot-phone" type="button" data-full="screenshots/android-dashboard-light.png" data-caption="Android dashboard in light mode.">
+              <img src="screenshots/android-dashboard-light.png" width="540" height="1200" loading="lazy" alt="Android dashboard in light mode.">
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="download">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Download</p>
+          <h2>Pick your platform. Keep your data.</h2>
+          <p class="section-lead">Installers are attached to the latest <a href="https://github.com/frankt2012/PrintTender/releases/latest" rel="noopener">GitHub release</a> along with SHA-256 checksums and the change notes.</p>
+        </div>
+
+        <div class="download-grid">
+          <article class="download-card">
+            <div class="platform-head">
+              <span class="platform-icon"><svg class="ic"><use href="#i-monitor"/></svg></span>
+              <span class="platform-tag">macOS</span>
+            </div>
+            <h3>PrintTender for Mac</h3>
+            <p class="download-desc">A native-feeling Mac app for macOS 12 or later, universal for Apple Silicon and Intel.</p>
+            <ul class="check-list">
+              <li><svg class="ic"><use href="#i-check"/></svg> Disk image (.dmg)</li>
+              <li><svg class="ic"><use href="#i-check"/></svg> Universal build</li>
+              <li><svg class="ic"><use href="#i-check"/></svg> Homebrew cask available</li>
+            </ul>
+            <a class="btn btn-primary btn-block" data-platform-link="macos" href="https://github.com/frankt2012/PrintTender/releases/latest" rel="noopener">
+              <svg class="ic"><use href="#i-download"/></svg>
+              Download for macOS
+            </a>
+            <div class="brew">
+              <div class="brew-head">
+                <span>or install with Homebrew</span>
+                <button class="copy-btn" type="button" data-copy-target="brew-cmd" aria-label="Copy Homebrew commands">
+                  <svg class="ic"><use href="#i-copy"/></svg>
+                  <span>Copy</span>
+                </button>
+              </div>
+              <pre id="brew-cmd"><code>brew tap frankt2012/printtender
+brew trust frankt2012/printtender
+brew install --cask printtender</code></pre>
+            </div>
+          </article>
+
+          <article class="download-card">
+            <div class="platform-head">
+              <span class="platform-icon"><svg class="ic"><use href="#i-window"/></svg></span>
+              <span class="platform-tag">Windows</span>
+            </div>
+            <h3>PrintTender for Windows</h3>
+            <p class="download-desc">A per-user installer for 64-bit Windows 10 or later. No administrator prompt needed.</p>
+            <ul class="check-list">
+              <li><svg class="ic"><use href="#i-check"/></svg> Setup installer (.exe)</li>
+              <li><svg class="ic"><use href="#i-check"/></svg> Start-menu shortcut and uninstaller</li>
+              <li><svg class="ic"><use href="#i-check"/></svg> Data stays when uninstalling</li>
+            </ul>
+            <a class="btn btn-primary btn-block" data-platform-link="windows" href="https://github.com/frankt2012/PrintTender/releases/latest" rel="noopener">
+              <svg class="ic"><use href="#i-download"/></svg>
+              Download for Windows
+            </a>
+            <p class="fine-print">The installer is unsigned, so SmartScreen warns once: choose <strong>More info → Run anyway</strong>.</p>
+          </article>
+
+          <article class="download-card">
+            <div class="platform-head">
+              <span class="platform-icon"><svg class="ic"><use href="#i-phone"/></svg></span>
+              <span class="platform-tag">Android</span>
+            </div>
+            <h3>PrintTender for Android</h3>
+            <p class="download-desc">An installable APK for Android 7.0 or later, with a tablet layout for larger screens.</p>
+            <ul class="check-list">
+              <li><svg class="ic"><use href="#i-check"/></svg> Signed release APK</li>
+              <li><svg class="ic"><use href="#i-check"/></svg> Updates install over older versions</li>
+              <li><svg class="ic"><use href="#i-check"/></svg> Local digest notifications</li>
+            </ul>
+            <a class="btn btn-primary btn-block" data-platform-link="android" href="https://github.com/frankt2012/PrintTender/releases/latest" rel="noopener">
+              <svg class="ic"><use href="#i-download"/></svg>
+              Download APK
+            </a>
+            <p class="fine-print">Allow installing from unknown apps the first time. Play Protect may flag an app it does not recognise.</p>
+          </article>
+        </div>
+
+        <div class="callout">
+          <svg class="ic"><use href="#i-shield"/></svg>
+          <p><strong>First launch on macOS:</strong> the app is not notarized, so right-click PrintTender in Finder and choose <strong>Open</strong> once. After that it launches normally. Full install notes and checksums are on the <a href="https://github.com/frankt2012/PrintTender/releases/latest" rel="noopener">release page</a>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="privacy">
+      <div class="wrap">
+        <div class="privacy-card">
+          <div class="privacy-copy">
+            <p class="eyebrow">Private by default</p>
+            <h2>Your workshop stays yours.</h2>
+            <p>PrintTender keeps everything in a SQLite database on the device. There is no account to create and no PrintTender server — the app works fully offline, including on the shop floor where Wi-Fi is patchy.</p>
+            <div class="privacy-points">
+              <div class="privacy-point">
+                <span class="mini-icon"><svg class="ic"><use href="#i-wifi-off"/></svg></span>
+                <div><strong>Local-first storage</strong><span>Printers, schedules, history and parts live in a local SQLite file that you can back up and restore.</span></div>
+              </div>
+              <div class="privacy-point">
+                <span class="mini-icon"><svg class="ic"><use href="#i-wifi"/></svg></span>
+                <div><strong>Optional network use only</strong><span>Network access is limited to update checks and read-only Moonraker requests to a printer on your own network. Both can be left alone.</span></div>
+              </div>
+              <div class="privacy-point">
+                <span class="mini-icon"><svg class="ic"><use href="#i-box"/></svg></span>
+                <div><strong>Backups you control</strong><span>Export the whole database as a JSON file through the system share sheet or save panel, and restore it from a file picker.</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="privacy-visual">
+            <div class="code-card">
+              <div class="code-bar"><span></span><span></span><span></span></div>
+              <pre><code><span class="c-muted"># no account · no cloud · no tracking</span>
+<span class="c-key">printers</span>: <span class="c-num">4</span>
+<span class="c-key">schedules</span>: <span class="c-num">27</span>
+<span class="c-key">overdue</span>: <span class="c-warn">5</span>
+<span class="c-key">parts_spend</span>: <span class="c-num">$85.20</span>
+<span class="c-key">database</span>: <span class="c-str">"printer_maintenance.db"</span>
+<span class="c-key">sync</span>: <span class="c-str">"read-only Moonraker (optional)"</span></code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="#top">
+          <img src="icon-512.png" alt="" width="30" height="30">
+          <span>PrintTender</span>
+        </a>
+        <p>Maintenance tracking for 3D printers that stays on your machine.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Product</h4>
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#download">Download</a>
+      </div>
+      <div class="footer-col">
+        <h4>Project</h4>
+        <a href="https://github.com/frankt2012/PrintTender" rel="noopener">Source code</a>
+        <a href="https://github.com/frankt2012/PrintTender/releases" rel="noopener">Releases</a>
+        <a href="https://github.com/frankt2012/PrintTender/blob/main/CHANGELOG.md" rel="noopener">Changelog</a>
+        <a href="https://github.com/frankt2012/PrintTender/blob/main/README.md" rel="noopener">Documentation</a>
+      </div>
+      <div class="footer-col">
+        <h4>Legal</h4>
+        <a href="https://github.com/frankt2012/PrintTender/blob/main/LICENSE" rel="noopener">MIT License</a>
+        <a href="https://github.com/frankt2012/homebrew-printtender" rel="noopener">Homebrew tap</a>
+      </div>
+    </div>
+    <div class="wrap footer-bottom">
+      <span>© 2026 Frank Triolo</span>
+      <span>Version <span data-release-version>v1.8.1</span> · Built with Flutter</span>
+    </div>
+  </footer>
+
+  <dialog class="lightbox" id="lightbox" aria-label="Screenshot viewer">
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <span class="lightbox-caption" id="lightbox-caption"></span>
+        <button class="icon-btn lightbox-close" type="button" aria-label="Close viewer">
+          <svg class="ic"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div class="lightbox-stage">
+        <button class="lightbox-nav prev" type="button" aria-label="Previous screenshot">
+          <svg class="ic"><use href="#i-arrow"/></svg>
+        </button>
+        <img id="lightbox-img" alt="">
+        <button class="lightbox-nav next" type="button" aria-label="Next screenshot">
+          <svg class="ic"><use href="#i-arrow"/></svg>
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="script.js" defer></script>
+</body>
+</html>
