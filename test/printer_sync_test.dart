@@ -289,4 +289,76 @@ void main() {
     expect(after.totalPrintHours, closeTo(13.89, 0.01));
     expect(await jobs.forPrinter(subject.id!), isEmpty);
   });
-}
+  test('a first sync offers to raise hour tasks marked done at the old odometer',
+      () async {
+    final printersRepo = PrinterRepository();
+    final tasks = TaskRepository();
+    final subject = await seededPrinter(hours: 0);
+    final defs = await tasks.definitions();
+    final fansId = await tasks.assign(
+      printerId: subject.id!,
+      taskId: defs.firstWhere((d) => d.name == 'Fans').id!,
+      intervalHours: 100,
+    );
+    final beltsId = await tasks.assign(
+      printerId: subject.id!,
+      taskId: defs.firstWhere((d) => d.name == 'Belts').id!,
+      intervalMonths: 6,
+    );
+    final doneAt = DateTime.now().subtract(const Duration(hours: 1));
+    await tasks.markDone(
+      printerTaskId: fansId,
+      performedAt: doneAt,
+      hoursAtService: 0,
+    );
+    await tasks.markDone(
+      printerTaskId: beltsId,
+      performedAt: doneAt,
+      hoursAtService: 0,
+    );
+
+    final outcome = await PrinterSyncService().sync(subject);
+
+    expect(outcome.odometerMoved, isTrue);
+    expect(outcome.staleBaselines.map((s) => s.taskName), <String>['Fans']);
+    expect(outcome.staleBaselines.single.lastDoneHours, 0);
+
+    await PrinterSyncService()
+        .applyBaselineHours(outcome.staleBaselines, outcome.hours);
+    final updated = await tasks.schedulesFor(subject.id!);
+    final fans = updated.firstWhere((s) => s.taskName == 'Fans');
+    final belts = updated.firstWhere((s) => s.taskName == 'Belts');
+    expect(fans.lastDoneHours, closeTo(13.89, 0.01));
+    expect(fans.lastDoneAt, doneAt);
+    expect(belts.lastDoneHours, 0);
+    // The offer does not come back on the next sync.
+    final again = await PrinterSyncService().sync(
+      (await printersRepo.byId(subject.id!))!,
+    );
+    expect(again.staleBaselines, isEmpty);
+  });
+
+  test('a later sync does not offer tasks marked at the current odometer',
+      () async {
+    final subject = await seededPrinter(hours: 0);
+    await PrinterSyncService().sync(subject);
+    final refreshed = (await printers.byId(subject.id!))!;
+    final tasks = TaskRepository();
+    final defs = await tasks.definitions();
+    final fansId = await tasks.assign(
+      printerId: refreshed.id!,
+      taskId: defs.firstWhere((d) => d.name == 'Fans').id!,
+      intervalHours: 100,
+    );
+    await tasks.markDone(
+      printerTaskId: fansId,
+      performedAt: DateTime.now(),
+      hoursAtService: refreshed.totalPrintHours,
+    );
+
+    final again = await PrinterSyncService().sync(
+      (await printers.byId(subject.id!))!,
+    );
+
+    expect(again.staleBaselines, isEmpty);
+  });}

@@ -8,6 +8,7 @@ import '../../services/printer_sync.dart';
 import '../mac_controls.dart';
 import '../macos_theme.dart';
 import '../routes.dart';
+import '../sync_prompt.dart';
 import '../task_definition_dialog.dart';
 import '../widgets.dart';
 import 'add_log_entry_screen.dart';
@@ -58,6 +59,11 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
   List<Nozzle> _nozzles = const <Nozzle>[];
   List<PrintJob> _prints = const <PrintJob>[];
   bool _syncing = false;
+
+  /// Selection mode on the schedule tab: tick the jobs done, then mark them in
+  /// one go instead of opening each card's menu.
+  bool _selecting = false;
+  final Set<int> _selectedSchedules = <int>{};
   bool _loading = true;
   Object? _error;
 
@@ -199,11 +205,15 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
       final outcome = await _sync.sync(printer);
       await _load();
       if (!mounted) return;
+      final updated = await offerBaselineUpdate(context, outcome);
+      if (updated && mounted) await _refresh();
+      if (!mounted) return;
+      final summary = outcome.newJobs == 0
+          ? 'Up to date · ${outcome.jobCount} prints on record'
+          : 'Synced · ${outcome.summary}';
       showSnack(
         context,
-        outcome.newJobs == 0
-            ? 'Up to date · ${outcome.jobCount} prints on record'
-            : 'Synced · ${outcome.summary}',
+        updated ? '$summary · hour timers updated' : summary,
       );
     } on MoonrakerException catch (error) {
       if (!mounted) return;
@@ -502,6 +512,74 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
     await _refresh();
     if (!mounted) return;
     showSnack(context, 'Logged "${schedule.taskName}"');
+  }
+
+  void _toggleSelecting() {
+    setState(() {
+      _selecting = !_selecting;
+      _selectedSchedules.clear();
+    });
+  }
+
+  void _toggleSelected(PrinterTask schedule) {
+    final id = schedule.id;
+    if (id == null) return;
+    setState(() {
+      if (!_selectedSchedules.add(id)) _selectedSchedules.remove(id);
+    });
+  }
+
+  void _toggleSelectAll() {
+    setState(() {
+      if (_selectedSchedules.length == _schedules.length) {
+        _selectedSchedules.clear();
+      } else {
+        _selectedSchedules
+          ..clear()
+          ..addAll(_schedules.map((s) => s.id).whereType<int>());
+      }
+    });
+  }
+
+  /// Marks every ticked task done today, one history entry and one timer reset
+  /// per task, then leaves selection mode.
+  Future<void> _markSelectedDone() async {
+    final ids = Set<int>.of(_selectedSchedules);
+    if (ids.isEmpty) return;
+    final printer = _printer!;
+    final now = DateTime.now();
+
+    for (final schedule in _schedules) {
+      if (schedule.id == null || !ids.contains(schedule.id)) continue;
+      final hours = _hoursFor(schedule);
+      await _logs.insert(LogEntry(
+        printerId: printer.id!,
+        printerTaskId: schedule.id,
+        nozzleId: schedule.nozzleId,
+        title: schedule.taskName,
+        performedAt: now,
+        hoursAtService: hours,
+        createdAt: now,
+      ));
+      await _tasks.markDone(
+        printerTaskId: schedule.id!,
+        performedAt: now,
+        hoursAtService: hours,
+      );
+    }
+
+    setState(() {
+      _selecting = false;
+      _selectedSchedules.clear();
+    });
+    await _refresh();
+    if (!mounted) return;
+    showSnack(
+      context,
+      ids.length == 1
+          ? 'Marked 1 task done'
+          : 'Marked ${ids.length} tasks done',
+    );
   }
 
   Future<void> _removeSchedule(PrinterTask schedule) async {
@@ -879,11 +957,27 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
           sliver: SliverToBoxAdapter(
-            child: OutlinedButton.icon(
-              onPressed: _assignTask,
-              icon: const Icon(Icons.add_task),
-              label: const Text('Assign a maintenance task'),
-            ),
+            child: _selecting
+                ? _buildSelectionBar()
+                : Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _assignTask,
+                          icon: const Icon(Icons.add_task),
+                          label: const Text('Assign a maintenance task'),
+                        ),
+                      ),
+                      if (_schedules.isNotEmpty) ...<Widget>[
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: _toggleSelecting,
+                          icon: const Icon(Icons.checklist),
+                          label: const Text('Select'),
+                        ),
+                      ],
+                    ],
+                  ),
           ),
         ),
         if (_schedules.isEmpty)
@@ -907,7 +1001,12 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
                 return _ScheduleCard(
                   schedule: row.schedule,
                   info: row.info,
-                  onTap: () => _editSchedule(row.schedule),
+                  selecting: _selecting,
+                  selected: _selectedSchedules.contains(row.schedule.id),
+                  onToggle: () => _toggleSelected(row.schedule),
+                  onTap: _selecting
+                      ? () => _toggleSelected(row.schedule)
+                      : () => _editSchedule(row.schedule),
                   onMarkDone: () => _markDoneNow(row.schedule),
                   onRemove: () => _removeSchedule(row.schedule),
                   onSnooze: (duration) => _snooze(row.schedule, duration),
@@ -916,6 +1015,36 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
               },
             ),
           ),
+      ],
+    );
+  }
+
+  Widget _buildSelectionBar() {
+    final theme = Theme.of(context);
+    final count = _selectedSchedules.length;
+    final all = _schedules.isNotEmpty && count == _schedules.length;
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            count == 0 ? 'Select tasks' : '$count selected',
+            style: theme.textTheme.titleSmall,
+          ),
+        ),
+        TextButton(
+          onPressed: _toggleSelectAll,
+          child: Text(all ? 'Clear' : 'Select all'),
+        ),
+        const SizedBox(width: 4),
+        FilledButton(
+          onPressed: count == 0 ? null : _markSelectedDone,
+          child: const Text('Mark done'),
+        ),
+        IconButton(
+          tooltip: 'Cancel selection',
+          icon: const Icon(Icons.close),
+          onPressed: _toggleSelecting,
+        ),
       ],
     );
   }
@@ -1264,6 +1393,9 @@ class _ScheduleCard extends StatelessWidget {
     required this.onRemove,
     required this.onSnooze,
     required this.onClearSnooze,
+    this.selecting = false,
+    this.selected = false,
+    this.onToggle,
   });
 
   final PrinterTask schedule;
@@ -1273,6 +1405,9 @@ class _ScheduleCard extends StatelessWidget {
   final VoidCallback onRemove;
   final ValueChanged<Duration> onSnooze;
   final VoidCallback onClearSnooze;
+  final bool selecting;
+  final bool selected;
+  final VoidCallback? onToggle;
 
   @override
   Widget build(BuildContext context) {
@@ -1295,6 +1430,14 @@ class _ScheduleCard extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
+                  if (selecting)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: Checkbox(
+                        value: selected,
+                        onChanged: (_) => onToggle?.call(),
+                      ),
+                    ),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1323,7 +1466,8 @@ class _ScheduleCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   DueBadge(info: info, compact: true),
-                  PopupMenuButton<String>(
+                  if (!selecting)
+                    PopupMenuButton<String>(
                     onSelected: (value) {
                       if (value == 'done') onMarkDone();
                       if (value == 'snooze1') {

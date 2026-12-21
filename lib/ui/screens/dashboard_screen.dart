@@ -17,6 +17,7 @@ import '../mac_controls.dart';
 import '../mac_sidebar.dart';
 import '../macos_theme.dart';
 import '../routes.dart';
+import '../sync_prompt.dart';
 import '../update_prompt.dart';
 import '../widgets.dart';
 import 'add_log_entry_screen.dart';
@@ -100,8 +101,15 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// logged and ignored: maintenance tracking must work without it.
   Future<void> _syncPrinters() async {
     try {
-      final synced = await PrinterSyncService().syncOnLaunch();
-      if (synced > 0 && mounted) await _load();
+      final outcomes = await PrinterSyncService().syncOnLaunch();
+      if (outcomes.isEmpty || !mounted) return;
+      await _load();
+      var updatedAny = false;
+      for (final outcome in outcomes) {
+        if (!mounted) return;
+        if (await offerBaselineUpdate(context, outcome)) updatedAny = true;
+      }
+      if (updatedAny && mounted) await _load();
     } catch (error) {
       debugPrint('Moonraker: launch sync skipped ($error)');
     }

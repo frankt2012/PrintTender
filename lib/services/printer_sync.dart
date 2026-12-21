@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../data/models.dart';
 import '../data/repositories.dart';
+import 'device_settings.dart';
 import 'moonraker.dart';
 
 /// How the sync reaches a printer: the address as stored, and the API key to
@@ -19,6 +20,7 @@ class SyncOutcome {
     required this.odometerMoved,
     required this.hours,
     required this.jobCount,
+    this.staleBaselines = const <PrinterTask>[],
   });
 
   /// The printer as it stands after the sync.
@@ -31,6 +33,11 @@ class SyncOutcome {
 
   /// Total jobs stored for this printer, not just the new ones.
   final int jobCount;
+
+  /// Hour-based tasks marked done recently at a lower reading than the printer
+  /// now reports — typically before the first sync found its real odometer.
+  /// Offered to the user so those baselines can be moved up to [hours].
+  final List<PrinterTask> staleBaselines;
 
   String get summary {
     final parts = <String>[
@@ -55,6 +62,7 @@ class PrinterSyncService {
   final MoonrakerConnector _connect;
   final PrinterRepository _printers = PrinterRepository();
   final PrintJobRepository _jobs = PrintJobRepository();
+  final TaskRepository _tasks = TaskRepository();
 
   /// Set once the launch sync has run, so reopening a screen does not hammer
   /// the printer.
@@ -107,6 +115,25 @@ class PrinterSyncService {
     }
     await _printers.setLastSyncedAt(id, now);
 
+    // Hour-based tasks marked done at a reading far below the printer's own
+    // total (most often: before the first sync found the real odometer) now
+    // look like they have hours on the clock. Offer once per printer to move
+    // those baselines up; accepting or declining sets the marker so a declined
+    // offer cannot nag on every launch.
+    final staleBaselines = <PrinterTask>[];
+    if (!await DeviceSettings.baselineOfferSeen(id)) {
+      for (final schedule in await _tasks.schedulesFor(id)) {
+        if (schedule.intervalHours == null) continue;
+        final lastHours = schedule.lastDoneHours;
+        final lastAt = schedule.lastDoneAt;
+        if (lastHours == null || lastAt == null) continue;
+        if (hours - lastHours <= 0.5) continue;
+        final age = now.difference(lastAt);
+        if (age.isNegative || age > const Duration(days: 7)) continue;
+        staleBaselines.add(schedule);
+      }
+    }
+
     final refreshed = await _printers.byId(id) ?? printer;
     return SyncOutcome(
       printer: refreshed,
@@ -114,31 +141,44 @@ class PrinterSyncService {
       odometerMoved: moved,
       hours: hours,
       jobCount: await _jobs.countForPrinter(id),
+      staleBaselines: staleBaselines,
     );
   }
 
+  /// Moves the last-done hours of [schedules] up to [hours], which is what
+  /// the offer after a sync does when accepted. Dates and intervals stay as
+  /// they are.
+  Future<void> applyBaselineHours(
+    List<PrinterTask> schedules,
+    double hours,
+  ) async {
+    for (final schedule in schedules) {
+      if (schedule.id == null) continue;
+      await _tasks.updateSchedule(schedule.copyWith(lastDoneHours: hours));
+    }
+  }
+
   /// Syncs every printer that has an address, skipping the ones that fail.
-  /// Returns how many answered.
-  Future<int> syncAll() async {
+  /// Returns the outcomes of the printers that answered.
+  Future<List<SyncOutcome>> syncAll() async {
     final printers = await _printers.all();
-    var synced = 0;
+    final outcomes = <SyncOutcome>[];
     for (final printer in printers) {
       if ((printer.moonrakerUrl ?? '').trim().isEmpty) continue;
       try {
-        await sync(printer);
-        synced++;
+        outcomes.add(await sync(printer));
       } catch (error) {
         debugPrint('Moonraker: could not sync ${printer.name} ($error)');
       }
     }
-    return synced;
+    return outcomes;
   }
 
   /// The quiet sync the dashboard runs when the app opens. Runs once per
   /// launch; errors are logged, never shown, so an offline printer cannot turn
   /// the dashboard into an error screen.
-  Future<int> syncOnLaunch() async {
-    if (_launchSyncDone) return 0;
+  Future<List<SyncOutcome>> syncOnLaunch() async {
+    if (_launchSyncDone) return const <SyncOutcome>[];
     _launchSyncDone = true;
     return syncAll();
   }

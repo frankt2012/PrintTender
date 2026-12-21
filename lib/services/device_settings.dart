@@ -48,6 +48,7 @@ abstract final class DeviceSettings {
   static const String _batteryAskedFile = 'battery_asked';
   static const String _autoUpdateFile = 'updates_auto';
   static const String _updateCheckedFile = 'updates_checked';
+  static const String _baselineOfferPrefix = 'baseline_offer_';
 
   /// The folder is named after the reminders it started with; treat it as this
   /// device's state.
@@ -185,5 +186,26 @@ abstract final class DeviceSettings {
     await File(
       p.join(directory.path, _updateCheckedFile),
     ).writeAsString(when.toIso8601String());
+  }
+  /// Whether the first-sync timer offer has already been answered for
+  /// [printerId]. A declined offer must not nag on every launch.
+  static Future<bool> baselineOfferSeen(int printerId) async {
+    try {
+      final file = File(
+        p.join((await stateDirectory()).path, '$_baselineOfferPrefix$printerId'),
+      );
+      return await file.exists();
+    } catch (error) {
+      debugPrint('Settings: could not read baseline offer state ($error)');
+      return false;
+    }
+  }
+
+  static Future<void> markBaselineOfferSeen(int printerId) async {
+    final directory = await stateDirectory();
+    await directory.create(recursive: true);
+    await File(
+      p.join(directory.path, '$_baselineOfferPrefix$printerId'),
+    ).writeAsString('seen');
   }
 }

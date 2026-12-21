@@ -76,12 +76,14 @@ when you uninstall.
   editable — from the library, or straight from the assign sheet. The eight
   essentials are ticked as defaults.
 - **Per-printer schedules** — assign any library task to a printer and give it a
-  trigger of *every N print hours*, *every N months*, or both.
+  trigger of *every N print hours*, *every N months*, or both. Mark one done from
+  its card menu, or several at once with **Select** on the schedule tab.
 - **Printer sync (Moonraker)** — connect a Klipper printer on the same network and
   PrintTender reads its total print time and recent jobs: the odometer moves
   forward to match, and the last fifty prints are listed with their duration and
-  filament. Syncs when the app opens and on demand. See
-  [Printer sync](#printer-sync).
+  filament. Syncs when the app opens and on demand; if tasks were marked done
+  before the first sync found the real odometer, it offers to move their hour
+  baselines up. See [Printer sync](#printer-sync).
 - **Snooze** — push a single schedule back a day, three days, a week or a month
   without touching its interval. A snoozed job leaves the dashboard and the
   digest alone until the date passes.
@@ -370,7 +372,12 @@ Creality K2 Plus, so the odometer and the recent job list look after themselves.
 3. The odometer follows Moonraker's `total_print_time`, but only upwards. That
    total is the sum of the jobs the printer still remembers — clearing its history
    would otherwise make the machine look younger than it is.
-4. The Prints tab lists the fifty most recent jobs with duration and filament, and
+4. If hour-based tasks were marked done at a lower reading than the printer's own
+   total (for example, before the first sync raised the app from 0 h to its real
+   hours), the sync offers to move those tasks' last-done hours up to the current
+   total so their timers start fresh. Dates and intervals stay as they are, and
+   the offer is made once per printer.
+5. The Prints tab lists the fifty most recent jobs with duration and filament, and
    keeps them across restarts. **Disconnect** removes the mirrored jobs and the
    link; maintenance history and the odometer stay.
 
@@ -387,7 +394,7 @@ file somewhere you would keep a password.
 
 ```bash
 flutter analyze     # static analysis, currently clean
-flutter test        # 171 tests, all passing
+flutter test        # 175 tests, all passing
 ```
 
 Coverage:
@@ -421,8 +428,9 @@ Coverage:
   sync updating instead of duplicating, the answering address and timestamp
   remembered, a stored API key sent on every request, a printer without an
   address refused before any request, a failed sync changing nothing, a key-less
-  attempt against a protected printer reported as such, and disconnect keeping
-  the odometer while dropping the mirror and the key.
+  attempt against a protected printer reported as such, disconnect keeping
+  the odometer while dropping the mirror and the key, and the first-sync offer
+  listing recently done hour tasks and moving their baseline when accepted.
 - `test/prints_tab_test.dart` — the Prints tab: an unconnected printer offers
   Moonraker, and a connected one shows its host, Sync now, and each job's name,
   duration and filament.
@@ -431,6 +439,9 @@ Coverage:
   Done and see the low-stock banner; and a log entry that takes stock off the shelf.
   It renders headless at a size the test fixes, so it does not depend on the
   machine's display or on the window staying put.
+- `test/mark_done_test.dart` — Mark done now dates the job, resets the timer and
+  writes a history entry; selection mode ticks cards, Select all/Clear, and marks
+  only the ticked tasks done together.
 - `test/parts_test.dart` — the shelf: low-stock and out-of-stock states, negative
   counts clamped, consuming stopping at zero, restocking, deleting a part while
   keeping the history that used it, the history join, CSV quoting of commas and

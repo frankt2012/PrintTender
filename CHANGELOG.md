@@ -7,6 +7,18 @@ All notable changes to PrintTender are documented here. The format follows
 The release workflow takes each GitHub release's body from the matching section
 below, so the entry has to exist before the tag is pushed.
 
+## [1.8.1] - 2026-12-20
+
+### Added
+
+- **Mark several tasks done at once.** The printer's Schedule tab has a Select
+  button: tick the jobs you actually did, then Mark done — or Select all / Clear —
+  and each gets today's date, a reset timer and its own history entry.
+- **Timer offer after a sync.** If hour-based tasks were marked done at a
+  reading below the printer's real total — most often before the first Moonraker
+  sync raised the odometer — the app offers once to move those last-done hours
+  up to the current total so their hour timers start fresh.
+
 ## [1.8.0] - 2026-12-18
 
 ### Added
