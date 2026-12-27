@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../services/due_status.dart';
+import '../../services/home_widget.dart';
 import '../../services/moonraker.dart';
 import '../../services/printer_sync.dart';
 import '../mac_controls.dart';
@@ -102,6 +103,10 @@ class _PrinterDetailScreenState extends State<PrinterDetailScreen> {
         _error = null;
         _loading = false;
       });
+      // Marking a task done or editing a schedule here changes the counts the
+      // Android widget shows, even if the user goes straight to the home
+      // screen without popping back to the dashboard.
+      await HomeWidgetService.instance.refresh();
     } catch (error) {
       if (!mounted) return;
       setState(() {

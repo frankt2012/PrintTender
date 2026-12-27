@@ -84,7 +84,8 @@ when you uninstall.
   forward to match, and the last fifty prints are listed with their duration and
   filament. Syncs when the app opens and on demand; if tasks were marked done
   before the first sync found the real odometer, it offers to move their hour
-  baselines up. See [Printer sync](#printer-sync).
+  baselines up. A factory reset cannot overwrite older mirrored prints when
+  Moonraker reuses job ids. See [Printer sync](#printer-sync).
 - **Snooze** — push a single schedule back a day, three days, a week or a month
   without touching its interval. A snoozed job leaves the dashboard and the
   digest alone until the date passes.
@@ -114,6 +115,11 @@ when you uninstall.
   screens give way to a printer list beside the content: a printer opens in the
   pane instead of a new screen, and the year board fits. Settings can force the
   layout on or off for testing.
+- **An Android home-screen widget** — pin PrintTender to the launcher for the
+  workshop's overdue and due-soon counts and the most urgent tasks. It resizes
+  from a compact summary to a taller list, follows the system light/dark
+  appearance, and opens the app on tap. Its snapshot is refreshed whenever the
+  app's data changes.
 - **Year board** — a calendar grid of the year's maintenance, on the desktop
   targets and on Android tablets, showing what was logged when and what the
   schedules have coming.
@@ -381,6 +387,11 @@ Creality K2 Plus, so the odometer and the recent job list look after themselves.
 5. The Prints tab lists the fifty most recent jobs with duration and filament, and
    keeps them across restarts. **Disconnect** removes the mirrored jobs and the
    link; maintenance history and the odometer stay.
+6. Factory resetting the printer (or clearing Moonraker's history) restarts job
+   ids at `000001`. When an incoming job reuses an id but its start/end time or
+   filename shows it is a different print, the stored older row is moved to an
+   archived id and the new print is added under its natural id, so neither print
+   is lost. The odometer remains at its high-water mark.
 
 Only read-only endpoints are used: `/server/info`, `/server/history/totals`,
 `/server/history/list` and `/printer/info`. Nothing is sent to the printer.
@@ -395,7 +406,7 @@ file somewhere you would keep a password.
 
 ```bash
 flutter analyze     # static analysis, currently clean
-flutter test        # 175 tests, all passing
+flutter test        # 180 tests, all passing
 ```
 
 Coverage:
@@ -430,8 +441,11 @@ Coverage:
   remembered, a stored API key sent on every request, a printer without an
   address refused before any request, a failed sync changing nothing, a key-less
   attempt against a protected printer reported as such, disconnect keeping
-  the odometer while dropping the mirror and the key, and the first-sync offer
-  listing recently done hour tasks and moving their baseline when accepted.
+  the odometer while dropping the mirror and the key, the first-sync offer
+  listing recently done hour tasks and moving their baseline when accepted, and
+  reset-safe mirroring: cleared history keeps old prints, a reused job id for a
+  different start time or filename archives the old row and adds the new print,
+  and repeated syncs do not archive it again.
 - `test/prints_tab_test.dart` — the Prints tab: an unconnected printer offers
   Moonraker, and a connected one shows its host, Sync now, and each job's name,
   duration and filament.
@@ -443,6 +457,9 @@ Coverage:
 - `test/mark_done_test.dart` — Mark done now dates the job, resets the timer and
   writes a history entry; selection mode ticks cards, Select all/Clear, and marks
   only the ticked tasks done together.
+- `test/home_widget_test.dart` — the Android widget snapshot: overdue and
+  due-soon counts, nozzle labels, the item cap, the all-clear versus nothing-set-up
+  distinction, and the JSON payload the platform layer parses.
 - `test/parts_test.dart` — the shelf: low-stock and out-of-stock states, negative
   counts clamped, consuming stopping at zero, restocking, deleting a part while
   keeping the history that used it, the history join, CSV quoting of commas and
@@ -513,6 +530,7 @@ lib/
     backup.dart                   snapshot / encode / decode / restore
     backup_io.dart                save panel (export) and file picker (import)
     notifications.dart            the morning "needs attention" digest
+    home_widget.dart              snapshot pushed to the Android home-screen widget
   ui/
     macos_theme.dart              AppKit-flavoured theme, platform helpers
     mac_sidebar.dart              the desktop source list of printers

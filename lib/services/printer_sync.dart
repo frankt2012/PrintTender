@@ -21,6 +21,7 @@ class SyncOutcome {
     required this.hours,
     required this.jobCount,
     this.staleBaselines = const <PrinterTask>[],
+    this.archivedJobs = 0,
   });
 
   /// The printer as it stands after the sync.
@@ -39,10 +40,15 @@ class SyncOutcome {
   /// Offered to the user so those baselines can be moved up to [hours].
   final List<PrinterTask> staleBaselines;
 
+  /// Older mirrored jobs preserved under an archived id because Moonraker
+  /// reused their job ids after a factory reset or history clear.
+  final int archivedJobs;
+
   String get summary {
     final parts = <String>[
       if (newJobs == 1) '1 new print' else '$newJobs new prints',
       if (odometerMoved) 'odometer now ${hours.toStringAsFixed(1)} h',
+      if (archivedJobs > 0) 'older prints kept after a printer reset',
     ];
     return parts.join(' · ');
   }
@@ -88,7 +94,7 @@ class PrinterSyncService {
     final jobs = await client.history(limit: 50);
     final now = DateTime.now();
 
-    final newJobs = await _jobs.upsertAll(
+    final upsert = await _jobs.upsertAll(
       id,
       <PrintJob>[
         for (final job in jobs) job.toPrintJob(id, now),
@@ -137,11 +143,12 @@ class PrinterSyncService {
     final refreshed = await _printers.byId(id) ?? printer;
     return SyncOutcome(
       printer: refreshed,
-      newJobs: newJobs,
+      newJobs: upsert.newJobs,
       odometerMoved: moved,
       hours: hours,
       jobCount: await _jobs.countForPrinter(id),
       staleBaselines: staleBaselines,
+      archivedJobs: upsert.archivedJobs,
     );
   }
 

@@ -13,15 +13,17 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 /**
- * Two platform services the Flutter side cannot reach on its own:
+ * Platform services the Flutter side cannot reach on its own:
  *
  *  * the scheduled digest is an alarm, and Android may defer or kill the app
  *    unless it is exempt from battery optimisation;
- *  * an update is an APK, and only the platform can hand it to the installer.
+ *  * an update is an APK, and only the platform can hand it to the installer;
+ *  * the home-screen widget reads a compact JSON snapshot written here.
  */
 class MainActivity : FlutterActivity() {
     private val batteryChannelName = "printer_maintenance/battery"
     private val updatesChannelName = "printer_maintenance/updates"
+    private val widgetChannelName = "printer_maintenance/widget"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -47,6 +49,31 @@ class MainActivity : FlutterActivity() {
                             result.error("bad_args", "installApk needs a path", null)
                         } else {
                             result.success(installApk(path))
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        // The home-screen widget lives in the platform layer; Flutter hands it
+        // a small JSON snapshot whenever the dashboard data changes.
+        MethodChannel(messenger, widgetChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "update" -> {
+                        val payload = call.argument<String>("payload")
+                        if (payload == null) {
+                            result.error("bad_args", "update needs a payload", null)
+                        } else {
+                            getSharedPreferences(
+                                HomeWidgetProvider.PREFS_NAME,
+                                Context.MODE_PRIVATE,
+                            )
+                                .edit()
+                                .putString(HomeWidgetProvider.KEY_SNAPSHOT, payload)
+                                .apply()
+                            HomeWidgetProvider.updateAll(applicationContext)
+                            result.success(true)
                         }
                     }
                     else -> result.notImplemented()

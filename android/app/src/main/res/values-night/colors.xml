@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen widget, dark appearance. -->
+    <color name="widget_bg">#1C1C1E</color>
+    <color name="widget_border">#26FFFFFF</color>
+    <color name="widget_text">#F5F5F7</color>
+    <color name="widget_muted">#A1A1A6</color>
+    <color name="widget_stat_bg">#2C2C2E</color>
+    <color name="widget_accent">#0A84FF</color>
+    <color name="widget_overdue">#FF453A</color>
+    <color name="widget_due_soon">#FF9F0A</color>
+</resources>

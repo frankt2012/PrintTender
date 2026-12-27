@@ -525,6 +525,8 @@ class PrintJob {
   final int printerId;
 
   /// Moonraker's own job id, which is what makes a job unique per printer.
+  /// After a factory reset reuses an id, older stored rows are re-keyed with
+  /// an archived suffix so both prints stay distinct.
   final String jobId;
   final String filename;
   final String status;

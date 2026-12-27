@@ -10,6 +10,7 @@ import '../../services/backup_io.dart';
 import '../../services/battery_optimization.dart';
 import '../../services/device_settings.dart';
 import '../../services/due_status.dart';
+import '../../services/home_widget.dart';
 import '../../services/notifications.dart';
 import '../../services/printer_sync.dart';
 import '../../services/updater.dart';
@@ -297,6 +298,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         attention: attention,
         hasSchedule: hasSchedule,
       );
+
+      // The home-screen widget caches the same attention picture, so it
+      // refreshes wherever the dashboard data is rebuilt.
+      await HomeWidgetService.instance.refresh();
 
       // Ask after the notification prompt has been answered, so two dialogs
       // never fight over the screen.

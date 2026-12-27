@@ -436,6 +436,21 @@ class LogRepository {
 // Print jobs — the printer's own history, mirrored locally
 // ---------------------------------------------------------------------------
 
+/// What one batch of mirrored print jobs changed.
+class PrintJobUpsertResult {
+  const PrintJobUpsertResult({
+    required this.newJobs,
+    required this.archivedJobs,
+  });
+
+  /// Incoming jobs that were not already stored.
+  final int newJobs;
+
+  /// Older stored jobs set aside because Moonraker reused their job ids for
+  /// genuinely different prints (a factory reset or cleared history).
+  final int archivedJobs;
+}
+
 class PrintJobRepository {
   final AppDatabase _store = AppDatabase.instance;
 
@@ -461,30 +476,112 @@ class PrintJobRepository {
   }
 
   /// Writes what the printer reported, keyed on its own job id so repeated
-  /// syncs update rather than duplicate. Returns how many were new.
-  Future<int> upsertAll(int printerId, List<PrintJob> jobs) async {
-    if (jobs.isEmpty) return 0;
+  /// syncs update rather than duplicate.
+  ///
+  /// A factory reset (or cleared Moonraker history) restarts job ids from
+  /// `000001`, so a familiar id can belong to a completely different print.
+  /// The stored row is compared by start/end time and filename; when it is a
+  /// different print, the old row is moved to a unique archived id before the
+  /// incoming job takes its natural id. Nothing already mirrored is lost.
+  Future<PrintJobUpsertResult> upsertAll(
+    int printerId,
+    List<PrintJob> jobs,
+  ) async {
+    if (jobs.isEmpty) {
+      return const PrintJobUpsertResult(newJobs: 0, archivedJobs: 0);
+    }
     final db = await _store.database;
-    final known = (await db.query(
+    final rows = await db.query(
       'print_jobs',
-      columns: <String>['job_id'],
       where: 'printer_id = ?',
       whereArgs: <Object?>[printerId],
-    ))
-        .map((row) => row['job_id'] as String)
-        .toSet();
+    );
+    final stored = <String, PrintJob>{
+      for (final row in rows)
+        (row['job_id'] as String): PrintJob.fromMap(row),
+    };
+    final usedIds = <String>{
+      ...stored.keys,
+      ...jobs.map((job) => job.jobId),
+    };
 
+    var newJobs = 0;
+    var archivedJobs = 0;
     final batch = db.batch();
     for (final job in jobs) {
+      final existing = stored[job.jobId];
+      if (existing == null) {
+        newJobs++;
+        batch.insert(
+          'print_jobs',
+          job.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        stored[job.jobId] = job;
+        continue;
+      }
+
+      if (_isSamePrint(existing, job)) {
+        batch.insert(
+          'print_jobs',
+          job.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        stored[job.jobId] = job;
+        continue;
+      }
+
+      // Reused job id for a different print: keep the old row under an
+      // archived key, then store the new print under its natural id.
+      final archivedId = _archivedJobId(existing, usedIds);
+      usedIds.add(archivedId);
+      batch.update(
+        'print_jobs',
+        <String, Object?>{'job_id': archivedId},
+        where: 'id = ?',
+        whereArgs: <Object?>[existing.id],
+      );
       batch.insert(
         'print_jobs',
         job.toMap(),
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+      stored[job.jobId] = job;
+      newJobs++;
+      archivedJobs++;
     }
     await batch.commit(noResult: true);
 
-    return jobs.where((job) => !known.contains(job.jobId)).length;
+    return PrintJobUpsertResult(newJobs: newJobs, archivedJobs: archivedJobs);
+  }
+
+  /// Whether two rows with the same job id describe the same print. Moonraker
+  /// updates a job under one id, so its start/end time and filename stay put;
+  /// a different start time means the id was reused after a history reset.
+  static bool _isSamePrint(PrintJob a, PrintJob b) {
+    const tolerance = Duration(seconds: 60);
+    if (a.startedAt != null || b.startedAt != null) {
+      if (a.startedAt == null || b.startedAt == null) return false;
+      if (a.startedAt!.difference(b.startedAt!).abs() > tolerance) return false;
+    }
+    if (a.endedAt != null || b.endedAt != null) {
+      if (a.endedAt == null || b.endedAt == null) return false;
+      if (a.endedAt!.difference(b.endedAt!).abs() > tolerance) return false;
+    }
+    return a.filename == b.filename;
+  }
+
+  static String _archivedJobId(PrintJob existing, Set<String> usedIds) {
+    final stamp = existing.startedAt?.millisecondsSinceEpoch ??
+        existing.endedAt?.millisecondsSinceEpoch ??
+        existing.syncedAt.millisecondsSinceEpoch;
+    var candidate = '${existing.jobId}~old~$stamp';
+    var suffix = 1;
+    while (usedIds.contains(candidate)) {
+      suffix++;
+      candidate = '${existing.jobId}~old~${stamp}_$suffix';
+    }
+    return candidate;
   }
 
   Future<void> clearForPrinter(int printerId) async {

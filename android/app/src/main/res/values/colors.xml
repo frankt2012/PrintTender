@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#FFFFFF</color>
+
+    <!-- Home-screen widget, light appearance. -->
+    <color name="widget_bg">#FFFFFF</color>
+    <color name="widget_border">#1A000000</color>
+    <color name="widget_text">#1D1D1F</color>
+    <color name="widget_muted">#6E6E73</color>
+    <color name="widget_stat_bg">#F2F2F7</color>
+    <color name="widget_accent">#007AFF</color>
+    <color name="widget_overdue">#D70015</color>
+    <color name="widget_due_soon">#B25000</color>
 </resources>

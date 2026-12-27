@@ -7,6 +7,24 @@ All notable changes to PrintTender are documented here. The format follows
 The release workflow takes each GitHub release's body from the matching section
 below, so the entry has to exist before the tag is pushed.
 
+## [1.9.0] - 2026-12-27
+
+### Added
+
+- **Android home-screen widget.** Pin PrintTender to the launcher for the
+  workshop's overdue and due-soon counts plus the most urgent tasks. It resizes
+  from a compact summary to a taller list, follows the system light/dark
+  appearance, and opens the app on tap. The snapshot refreshes whenever the app's
+  data changes, and the widget redraws periodically so its updated-ago label
+  stays current.
+- **Reset-safe print sync.** Factory resetting a printer or clearing Moonraker's
+  history restarts its job numbering at `000001`, which used to let new prints
+  overwrite older mirrored prints with the same id. PrintTender now detects a
+  reused id belonging to a different print, keeps the old row under an archived
+  id, and adds the new print; the printer's odometer stays at its high-water mark
+  and maintenance history is untouched. The sync summary notes when older prints
+  were kept after a reset.
+
 ## [1.8.1] - 2026-12-20
 
 ### Added

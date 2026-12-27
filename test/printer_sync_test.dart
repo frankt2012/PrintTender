@@ -40,6 +40,35 @@ class _FakeMoonraker {
   String? requiredKey;
   String? lastKey;
 
+  /// What the fake reports as its remembered history total. Tests change this
+  /// and [historyOverride] to simulate a factory reset or cleared history.
+  double totalSeconds = printSeconds;
+  List<Map<String, Object?>>? historyOverride;
+
+  static final List<Map<String, Object?>> defaultHistory =
+      <Map<String, Object?>>[
+    <String, Object?>{
+      'job_id': '000001',
+      'filename': '.Lowes+Tote_gcode.3mf/Lowes+Tote_gcode_plate_2.gcode',
+      'status': 'completed',
+      'start_time': 1794618445.9135466,
+      'end_time': 1794661593.0949185,
+      'print_duration': 17828.83071983402,
+      'total_duration': 43147.42549686601,
+      'filament_used': 59493.16577954833,
+    },
+    <String, Object?>{
+      'job_id': '000000',
+      'filename': '.Lowes+Tote_gcode.3mf/Lowes+Tote_gcode_plate_1.gcode',
+      'status': 'completed',
+      'start_time': 1794530163.592571,
+      'end_time': 1794588963.553189,
+      'print_duration': 32188.563451890997,
+      'total_duration': 58800.03168258,
+      'filament_used': 111128.43822010078,
+    },
+  ];
+
   static Future<_FakeMoonraker> start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final fake = _FakeMoonraker._(server);
@@ -74,41 +103,22 @@ class _FakeMoonraker {
         },
       };
     } else if (path == '/server/history/totals') {
+      final history = historyOverride ?? defaultHistory;
       body = <String, Object?>{
         'result': <String, Object?>{
           'job_totals': <String, Object?>{
-            'total_jobs': 2,
-            'total_print_time': printSeconds,
+            'total_jobs': history.length,
+            'total_print_time': totalSeconds,
             'total_filament_used': 170621.6,
           },
         },
       };
     } else if (path == '/server/history/list') {
+      final history = historyOverride ?? defaultHistory;
       body = <String, Object?>{
         'result': <String, Object?>{
-          'count': 2,
-          'jobs': <Map<String, Object?>>[
-            <String, Object?>{
-              'job_id': '000001',
-              'filename': '.Lowes+Tote_gcode.3mf/Lowes+Tote_gcode_plate_2.gcode',
-              'status': 'completed',
-              'start_time': 1794618445.9135466,
-              'end_time': 1794661593.0949185,
-              'print_duration': 17828.83071983402,
-              'total_duration': 43147.42549686601,
-              'filament_used': 59493.16577954833,
-            },
-            <String, Object?>{
-              'job_id': '000000',
-              'filename': '.Lowes+Tote_gcode.3mf/Lowes+Tote_gcode_plate_1.gcode',
-              'status': 'completed',
-              'start_time': 1794530163.592571,
-              'end_time': 1794588963.553189,
-              'print_duration': 32188.563451890997,
-              'total_duration': 58800.03168258,
-              'filament_used': 111128.43822010078,
-            },
-          ],
+          'count': history.length,
+          'jobs': history,
         },
       };
     } else if (path == '/printer/info') {
@@ -361,4 +371,116 @@ void main() {
     );
 
     expect(again.staleBaselines, isEmpty);
-  });}
+  });
+
+  test('a reset printer keeps old prints when Moonraker reuses job ids',
+      () async {
+    final sync = PrinterSyncService();
+    final subject = await seededPrinter(hours: 500);
+    final first = await sync.sync(subject);
+    expect(first.newJobs, 2);
+    expect(first.archivedJobs, 0);
+    expect(await jobs.forPrinter(subject.id!), hasLength(2));
+
+    // History cleared to nothing: old mirrored prints stay.
+    printer.totalSeconds = 0;
+    printer.historyOverride = <Map<String, Object?>>[];
+    final cleared = await sync.sync((await printers.byId(subject.id!))!);
+    expect(cleared.newJobs, 0);
+    expect(cleared.archivedJobs, 0);
+    expect(cleared.odometerMoved, isFalse);
+    expect(cleared.hours, 500);
+    expect(await jobs.forPrinter(subject.id!), hasLength(2));
+
+    // The first print after the reset reuses 000001 for a different job.
+    printer.totalSeconds = 3600;
+    printer.historyOverride = <Map<String, Object?>>[
+      <String, Object?>{
+        'job_id': '000001',
+        'filename': 'after_reset.gcode',
+        'status': 'completed',
+        'start_time': 1795000000.0,
+        'end_time': 1795003500.0,
+        'print_duration': 3200.0,
+        'total_duration': 3500.0,
+        'filament_used': 1200.0,
+      },
+    ];
+    final reset = await sync.sync((await printers.byId(subject.id!))!);
+
+    expect(reset.newJobs, 1);
+    expect(reset.archivedJobs, 1);
+    expect(reset.odometerMoved, isFalse);
+    expect(reset.hours, 500);
+    expect(reset.summary, contains('older prints kept after a printer reset'));
+
+    final stored = await jobs.forPrinter(subject.id!);
+    expect(stored, hasLength(3));
+    expect(stored.where((job) => job.displayName == 'after_reset.gcode'),
+        hasLength(1));
+    expect(
+      stored.where(
+        (job) => job.displayName == 'Lowes+Tote_gcode_plate_2.gcode',
+      ),
+      hasLength(1),
+    );
+    expect(
+      stored
+          .firstWhere(
+            (job) => job.displayName == 'Lowes+Tote_gcode_plate_2.gcode',
+          )
+          .jobId,
+      startsWith('000001~old~'),
+    );
+    expect(
+      stored
+          .firstWhere(
+            (job) => job.displayName == 'Lowes+Tote_gcode_plate_1.gcode',
+          )
+          .jobId,
+      '000000',
+    );
+
+    // Repeated syncs update the new print; they do not archive it again.
+    final repeat = await sync.sync((await printers.byId(subject.id!))!);
+    expect(repeat.newJobs, 0);
+    expect(repeat.archivedJobs, 0);
+    expect(await jobs.forPrinter(subject.id!), hasLength(3));
+  });
+
+  test('a reused id for the same filename still counts as a new print',
+      () async {
+    final subject = await seededPrinter(hours: 10);
+    await jobs.upsertAll(subject.id!, <PrintJob>[
+      PrintJob(
+        printerId: subject.id!,
+        jobId: '000001',
+        filename: 'benchy.gcode',
+        status: 'completed',
+        startedAt: DateTime.utc(2026, 12, 1, 10),
+        endedAt: DateTime.utc(2026, 12, 1, 11),
+        syncedAt: DateTime.utc(2026, 12, 1, 11, 5),
+      ),
+    ]);
+
+    final result = await jobs.upsertAll(subject.id!, <PrintJob>[
+      PrintJob(
+        printerId: subject.id!,
+        jobId: '000001',
+        filename: 'benchy.gcode',
+        status: 'completed',
+        startedAt: DateTime.utc(2026, 12, 21, 10),
+        endedAt: DateTime.utc(2026, 12, 21, 11),
+        syncedAt: DateTime.utc(2026, 12, 21, 11, 5),
+      ),
+    ]);
+
+    expect(result.newJobs, 1);
+    expect(result.archivedJobs, 1);
+    final stored = await jobs.forPrinter(subject.id!);
+    expect(stored, hasLength(2));
+    expect(stored.map((job) => job.jobId).toSet(), hasLength(2));
+    expect(stored.firstWhere((job) => job.jobId == '000001').startedAt,
+        DateTime.utc(2026, 12, 21, 10));
+  });
+}
